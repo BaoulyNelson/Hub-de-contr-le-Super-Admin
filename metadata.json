@@ -1,0 +1,6 @@
+{
+  "name": "Hub de contrôle Super-Admin",
+  "description": "Console de supervision SaaS multi-projets destinée au super-administrateur pour suivre l'activité multi-tenant, les abonnements, les quotas et la santé des instances.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
