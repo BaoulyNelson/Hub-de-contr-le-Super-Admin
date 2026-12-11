@@ -1,29 +1,61 @@
 <!doctype html>
 <html lang="fr">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Hub de contrôle Super-Admin</title>
-    <meta
-      name="description"
-      content="Console de supervision SaaS multi-projets destinée au super-administrateur pour suivre l'activité multi-tenant, les abonnements, les quotas et la santé des instances."
-    />
-    <meta property="og:title" content="Hub de contrôle Super-Admin" />
-    <meta
-      property="og:description"
-      content="Console de supervision SaaS multi-projets destinée au super-administrateur pour suivre l'activité multi-tenant, les abonnements, les quotas et la santé des instances."
-    />
-    <meta property="og:type" content="website" />
-    <meta name="twitter:card" content="summary_large_image" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
-  </head>
-  <body class="bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100">
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+
+  <title>Hub de contrôle Super-Admin</title>
+  <meta name="description" content="Console privée de supervision. Accès réservé au super-administrateur." />
+  <meta name="application-name" content="Hub Super-Admin" />
+  <meta name="author" content="ClairLivre" />
+
+  <!-- Console privée : jamais indexée ni mise en cache par les moteurs -->
+  <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex" />
+  <meta name="googlebot" content="noindex, nofollow, noarchive, nosnippet, noimageindex" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="format-detection" content="telephone=no" />
+
+  <!-- Apparence du navigateur -->
+  <meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)" />
+  <meta name="color-scheme" content="light dark" />
+
+  <!-- Adresse canonique -->
+  <link rel="canonical" href="https://hub.tondomaine.com/" />
+
+  <!-- Open Graph (aperçu de lien WhatsApp, Telegram, etc.) -->
+  <meta property="og:site_name" content="Hub de contrôle Super-Admin" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://hub.tondomaine.com/" />
+  <meta property="og:locale" content="fr_FR" />
+  <meta property="og:title" content="Hub de contrôle Super-Admin" />
+  <meta property="og:description" content="Console privée de supervision. Accès réservé." />
+
+  <!-- Twitter / X (sans image : carte simple) -->
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="Hub de contrôle Super-Admin" />
+  <meta name="twitter:description" content="Console privée de supervision. Accès réservé." />
+
+  <!-- Icônes -->
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+  <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+
+  <!-- Polices -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet" />
+</head>
+
+<body class="bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100">
+  <noscript>Activez JavaScript pour utiliser le Hub de contrôle Super-Admin.</noscript>
+  <div id="root"></div>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+
 </html>

@@ -1,0 +1,61 @@
+{
+  "projects": [],
+  "snapshots": [],
+  "syncLogs": [],
+  "auditLogs": [
+    {
+      "id": "b548c8c2-b9c9-4704-9e7b-919376785a5e",
+      "timestamp": "2026-12-11T03:03:20.115Z",
+      "actor": "demo-superadmin@hub.local",
+      "action": "auth.login",
+      "targetType": "auth",
+      "targetId": null,
+      "targetLabel": "Session démonstration",
+      "summary": "Ouverture d’une session en mode démonstration"
+    }
+  ],
+  "settings": {
+    "globalSyncIntervalMinutes": 5,
+    "timezone": "America/Port-au-Prince",
+    "retentionDays": 90,
+    "preferredMode": "demo",
+    "baseIndicativeCurrency": "USD",
+    "indicativeRatesPerBase": {
+      "HTG": 132,
+      "EUR": 0.92
+    },
+    "thresholds": {
+      "offlineMinutes": 10,
+      "highLatencyMs": 1200,
+      "pendingPaymentsMax": 5,
+      "minMfaAdoptionPct": 25,
+      "trialsExpiringWarnCount": 3
+    },
+    "platform": {
+      "platformName": "Hub de contrôle Super-Admin",
+      "tagline": "Console de supervision SaaS multi-projets",
+      "organizationName": "Direction Plateforme",
+      "logoDataUrl": null,
+      "supportEmail": "support@plateforme.ht",
+      "supportPhone": "",
+      "address": "",
+      "city": "Port-au-Prince",
+      "country": "Haïti",
+      "websiteUrl": ""
+    }
+  },
+  "profile": {
+    "fullName": "Super-Administrateur",
+    "jobTitle": "Super-administrateur Plateforme",
+    "department": "Direction & Administration",
+    "email": "superadmin@plateforme.ht",
+    "phone": "",
+    "language": "Français",
+    "city": "Port-au-Prince",
+    "country": "Haïti",
+    "websiteOrLinkedIn": "",
+    "bio": "Supervision des plateformes SaaS multi-tenant, gouvernance et sécurité.",
+    "avatarDataUrl": null
+  },
+  "adminCredentials": null
+}
