@@ -75,8 +75,12 @@ export type AuditAction =
   | 'auth.login_failed'
   | 'auth.logout'
   | 'auth.setup'
+  | 'auth.locked'
+  | 'auth.unlocked'
+  | 'auth.unlock_failed'
   | 'auth.password_changed'
   | 'auth.password_reset'
+  | 'auth.pin_updated'
   | 'auth.recovery_codes_regenerated'
   | 'project.created'
   | 'project.updated'
@@ -136,6 +140,7 @@ export type PlatformConfig = {
 
 export type AdminProfile = {
   fullName: string;
+  username?: string;
   jobTitle: string;
   department: string;
   email: string;
@@ -150,6 +155,7 @@ export type AdminProfile = {
 
 export type HubSettings = {
   globalSyncIntervalMinutes: number;
+  idleTimeoutMinutes?: number;
   timezone: string;
   retentionDays: number;
   preferredMode: 'demo' | 'live';
@@ -221,6 +227,7 @@ export type ProjectUpdateInput = Partial<ProjectInput>;
 
 export type AuthSessionState = {
   authenticated: boolean;
+  locked?: boolean;
   mode: 'demo' | 'live';
   liveReady: boolean;
   requiresSetup: boolean;
@@ -228,6 +235,12 @@ export type AuthSessionState = {
   demoLoginAllowed: boolean;
   googleAuthEnabled: boolean;
   adminEmail: string | null;
+  adminUsername?: string | null;
+  adminDisplayName?: string | null;
+  adminAvatarDataUrl?: string | null;
+  companyName?: string | null;
+  idleTimeoutMinutes?: number;
+  pinEnabled?: boolean;
   expiresAt: string | null;
   passwordSource?: 'env' | 'claimed' | 'unconfigured';
   passwordUpdatedAt?: string | null;

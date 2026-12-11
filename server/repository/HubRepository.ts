@@ -19,7 +19,10 @@ export type StoredRecoveryCode = {
 
 export type StoredAdminRecord = {
   email: string;
+  username?: string;
   passwordHash: string;
+  pinHash?: string | null;
+  pinUpdatedAt?: string | null;
   claimedAt: string;
   passwordUpdatedAt?: string;
   sessionVersion?: number;

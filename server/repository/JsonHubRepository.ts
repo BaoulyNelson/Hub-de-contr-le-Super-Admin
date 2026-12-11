@@ -23,7 +23,7 @@ type StoreSchema = {
 export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
   platformName: 'Hub de contrôle Super-Admin',
   tagline: 'Console de supervision SaaS multi-projets',
-  organizationName: 'Direction Plateforme',
+  organizationName: 'HUB',
   logoDataUrl: null,
   supportEmail: 'support@plateforme.ht',
   supportPhone: '',
@@ -34,10 +34,11 @@ export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
 };
 
 export const DEFAULT_ADMIN_PROFILE: AdminProfile = {
-  fullName: 'Super-Administrateur',
+  fullName: 'BaoulyNelson',
+  username: 'BaoulyNelson',
   jobTitle: 'Super-administrateur Plateforme',
   department: 'Direction & Administration',
-  email: 'superadmin@plateforme.ht',
+  email: 'elconquistadorbaoulyn@hub.local',
   phone: '',
   language: 'Français',
   city: 'Port-au-Prince',
@@ -49,6 +50,7 @@ export const DEFAULT_ADMIN_PROFILE: AdminProfile = {
 
 export const DEFAULT_HUB_SETTINGS: HubSettings = {
   globalSyncIntervalMinutes: 5,
+  idleTimeoutMinutes: 10,
   timezone: 'America/Port-au-Prince',
   retentionDays: 90,
   preferredMode: 'demo',

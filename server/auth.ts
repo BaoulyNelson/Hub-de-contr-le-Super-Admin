@@ -24,6 +24,7 @@ export type SessionPayload = {
   exp: number;
   maxExp: number;
   sv?: number;
+  locked?: boolean;
 };
 
 type FailureTracker = {
@@ -145,7 +146,8 @@ export function verifySessionToken(token: string | undefined, nowMs: number = Da
       typeof decoded.demo !== 'boolean' ||
       typeof decoded.iat !== 'number' ||
       typeof decoded.exp !== 'number' ||
-      typeof decoded.maxExp !== 'number'
+      typeof decoded.maxExp !== 'number' ||
+      (decoded.locked !== undefined && typeof decoded.locked !== 'boolean')
     ) {
       return null;
     }
@@ -216,6 +218,7 @@ export function createSessionPayload(
     exp: nowMs + SESSION_SLIDING_TTL_MS,
     maxExp: nowMs + SESSION_MAX_TTL_MS,
     sv: sessionVersion,
+    locked: false,
   };
 }
 
@@ -226,24 +229,44 @@ export function refreshSessionPayload(current: SessionPayload, nowMs: number = D
   };
 }
 
+export function lockSessionPayload(current: SessionPayload): SessionPayload {
+  return {
+    ...current,
+    locked: true,
+  };
+}
+
+export function unlockSessionPayload(current: SessionPayload, nowMs: number = Date.now()): SessionPayload {
+  return {
+    ...current,
+    locked: false,
+    exp: Math.min(current.maxExp, nowMs + SESSION_SLIDING_TTL_MS),
+  };
+}
+
 export async function resolveAdminAuthConfig(repo: HubRepository): Promise<{
   source: 'env' | 'claimed' | 'unconfigured';
   email: string | null;
+  username: string | null;
   passwordHash: string | null;
+  pinHash: string | null;
   totpSecret: string | null;
   passwordUpdatedAt: string | null;
   sessionVersion: number;
   recoveryCodesRemaining: number;
 }> {
   const envHash = process.env.HUB_ADMIN_PASSWORD_HASH?.trim();
-  const envEmail = process.env.HUB_ADMIN_EMAIL?.trim() || 'superadmin@hub.local';
+  const envEmail = process.env.HUB_ADMIN_EMAIL?.trim() || 'elconquistadorbaoulyn@hub.local';
+  const envUsername = process.env.HUB_ADMIN_USERNAME?.trim() || 'BaoulyNelson';
   const totpSecret = process.env.HUB_ADMIN_TOTP_SECRET?.trim() || null;
 
   if (envHash) {
     return {
       source: 'env',
       email: envEmail,
+      username: envUsername,
       passwordHash: envHash,
+      pinHash: null,
       totpSecret,
       passwordUpdatedAt: null,
       sessionVersion: 1,
@@ -257,7 +280,9 @@ export async function resolveAdminAuthConfig(repo: HubRepository): Promise<{
     return {
       source: 'claimed',
       email: claimed.email,
+      username: claimed.username?.trim() || 'BaoulyNelson',
       passwordHash: claimed.passwordHash,
+      pinHash: claimed.pinHash ?? null,
       totpSecret,
       passwordUpdatedAt: claimed.passwordUpdatedAt ?? claimed.claimedAt ?? null,
       sessionVersion: claimed.sessionVersion ?? 1,
@@ -268,12 +293,69 @@ export async function resolveAdminAuthConfig(repo: HubRepository): Promise<{
   return {
     source: 'unconfigured',
     email: null,
+    username: null,
     passwordHash: null,
+    pinHash: null,
     totpSecret,
     passwordUpdatedAt: null,
     sessionVersion: 1,
     recoveryCodesRemaining: 0,
   };
+}
+
+export function stripDomainPrefix(identifier: string): string {
+  const trimmed = identifier.trim();
+  const slashIdx = trimmed.lastIndexOf('\\');
+  return slashIdx >= 0 ? trimmed.slice(slashIdx + 1).trim() : trimmed;
+}
+
+export function matchesAdminIdentifier(
+  candidateInput: string,
+  authConfig: { email: string | null; username: string | null },
+  profileOrFullName?:
+    | { fullName?: string | null; username?: string | null; email?: string | null }
+    | string
+    | null,
+): boolean {
+  if (!authConfig.email) return false;
+  const raw = candidateInput.trim().toLowerCase();
+  const bare = stripDomainPrefix(candidateInput).toLowerCase();
+  if (!raw || !bare) return false;
+
+  const profileObj =
+    typeof profileOrFullName === 'string'
+      ? { fullName: profileOrFullName }
+      : (profileOrFullName ?? {});
+
+  const allowed = new Set<string>();
+  const addEmailVariants = (mail: string | null | undefined) => {
+    const normalized = mail?.trim().toLowerCase();
+    if (!normalized) return;
+    allowed.add(normalized);
+    const local = normalized.split('@')[0]?.trim();
+    if (local && (raw.includes('\\') || !raw.includes('@'))) {
+      allowed.add(local);
+    }
+  };
+
+  addEmailVariants(authConfig.email);
+  addEmailVariants(profileObj.email);
+
+  if (authConfig.username?.trim()) {
+    allowed.add(authConfig.username.trim().toLowerCase());
+  }
+  if (profileObj.username?.trim()) {
+    allowed.add(profileObj.username.trim().toLowerCase());
+  }
+  if (profileObj.fullName?.trim()) {
+    allowed.add(profileObj.fullName.trim().toLowerCase());
+  }
+
+  return allowed.has(raw) || allowed.has(bare);
+}
+
+export function isValidPinFormat(candidate: string): boolean {
+  return /^\d{4,8}$/.test(candidate.trim());
 }
 
 export function verifyPassword(plainPassword: string, hash: string): boolean {

@@ -19,11 +19,16 @@ import {
   hashPassword,
   isHttpsRequest,
   isLoginLocked,
+  isValidPinFormat,
+  lockSessionPayload,
+  matchesAdminIdentifier,
   recordLoginFailure,
   refreshSessionPayload,
   resolveAdminAuthConfig,
   SESSION_COOKIE_NAME,
   setSessionCookie,
+  stripDomainPrefix,
+  unlockSessionPayload,
   verifyPassword,
   verifySessionToken,
   verifyTotp,
@@ -73,15 +78,36 @@ function apiError(res: Response, status: number, code: string, message: string):
   res.status(status).json({ error: { code, message } });
 }
 
-const LoginBodySchema = z.object({
-  email: z.string().trim().email('Adresse e-mail invalide'),
-  password: z.string().min(1, 'Mot de passe requis').max(256),
-  totpCode: z.string().trim().max(12).optional(),
-});
+const LoginBodySchema = z
+  .object({
+    email: z.string().trim().min(2, 'Identifiant requis').max(160).optional(),
+    identifier: z.string().trim().min(2, 'Identifiant requis').max(160).optional(),
+    password: z.string().min(1, 'Mot de passe ou PIN requis').max(256),
+    totpCode: z.string().trim().max(12).optional(),
+  })
+  .refine((data) => Boolean(data.identifier?.trim() || data.email?.trim()), {
+    message: 'Identifiant ou adresse e-mail requis',
+  });
 
-const SetupBodySchema = z.object({
-  email: z.string().trim().email('Adresse e-mail invalide'),
-  password: z.string().min(10, 'Le mot de passe doit contenir au moins 10 caractères').max(128),
+const SetupBodySchema = z
+  .object({
+    email: z.string().trim().min(2).max(160).optional(),
+    identifier: z.string().trim().min(2).max(160).optional(),
+    username: z.string().trim().min(2).max(80).optional(),
+    password: z.string().min(10, 'Le mot de passe doit contenir au moins 10 caractères').max(128),
+    pin: z.string().trim().regex(/^\d{4,8}$/, 'Le PIN doit contenir entre 4 et 8 chiffres').optional(),
+  })
+  .refine((data) => Boolean(data.identifier?.trim() || data.email?.trim()), {
+    message: 'Identifiant ou adresse e-mail requis',
+  });
+
+const PinUpdateBodySchema = z.object({
+  currentPassword: z.string().max(256).optional(),
+  pin: z
+    .union([
+      z.string().trim().regex(/^\d{4,8}$/, 'Le code PIN doit contenir entre 4 et 8 chiffres.'),
+      z.null(),
+    ]),
 });
 
 const ChangePasswordBodySchema = z.object({
@@ -97,6 +123,12 @@ const ResetPasswordBodySchema = z.object({
   email: z.string().trim().email('Adresse e-mail invalide'),
   recoveryCode: z.string().trim().min(8, 'Code de secours invalide').max(32),
   newPassword: z.string().min(10, 'Le nouveau mot de passe doit contenir au moins 10 caractères').max(128),
+});
+
+const UnlockBodySchema = z.object({
+  password: z.string().max(256).optional(),
+  totpCode: z.string().trim().max(12).optional(),
+  resumeDemo: z.boolean().optional(),
 });
 
 const ProjectCreateSchema = z.object({
@@ -183,6 +215,16 @@ const PlatformConfigSchema = z.object({
 
 const AdminProfileSchema = z.object({
   fullName: z.string().trim().min(2, 'Nom complet requis').max(120),
+  username: z
+    .string()
+    .trim()
+    .min(2, 'Nom d’utilisateur : 2 caractères minimum')
+    .max(64, 'Nom d’utilisateur trop long')
+    .regex(
+      /^[a-zA-Z0-9._-]+$/,
+      'Le nom d’utilisateur ne doit contenir que lettres, chiffres, points, tirets ou underscores',
+    )
+    .optional(),
   jobTitle: z.string().trim().max(120),
   department: z.string().trim().max(120),
   email: z.string().trim().email('Adresse e-mail invalide').max(160),
@@ -197,6 +239,7 @@ const AdminProfileSchema = z.object({
 
 const SettingsUpdateSchema = z.object({
   globalSyncIntervalMinutes: z.number().int().min(1).max(1440),
+  idleTimeoutMinutes: z.number().int().min(1).max(240).default(10),
   timezone: z.string().trim().min(2).max(80),
   retentionDays: z.number().int().min(7).max(365),
   preferredMode: z.enum(['demo', 'live']),
@@ -304,12 +347,13 @@ export function createHubApp(options: {
 
   app.use('/api/hub', csrfMiddleware);
 
-  // Middleware de session super-admin
+  // Middleware de session super-admin (bloque aussi les sessions verrouillées)
   const requireAuth = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const rawCookie = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
       const session = verifySessionToken(rawCookie);
       if (!session) {
+        if (rawCookie) clearSessionCookie(req, res);
         apiError(res, 401, 'UNAUTHORIZED', 'Authentification super-admin requise.');
         return;
       }
@@ -321,6 +365,10 @@ export function createHubApp(options: {
           return;
         }
       }
+      if (session.locked) {
+        apiError(res, 423, 'SESSION_LOCKED', 'Session verrouillée. Réauthentification requise.');
+        return;
+      }
       const refreshed = refreshSessionPayload(session);
       setSessionCookie(req, res, refreshed);
       req.hubSession = refreshed;
@@ -330,16 +378,51 @@ export function createHubApp(options: {
     }
   };
 
-  function buildAuthStateResponse(params: {
+  async function buildAuthStateResponse(params: {
     authenticated: boolean;
+    locked?: boolean;
     authConfig: Awaited<ReturnType<typeof resolveAdminAuthConfig>>;
     adminEmail: string | null;
     expiresAt: string | null;
     overrideMode?: 'demo' | 'live';
   }) {
     const mode = params.overrideMode ?? getEffectiveHubMode();
+    const settings = await repo.getSettings();
+    const idleTimeoutMinutes = settings.idleTimeoutMinutes ?? 10;
+
+    if (!params.authenticated) {
+      return {
+        authenticated: false,
+        locked: false,
+        mode,
+        liveReady: isEncryptionKeyConfigured(),
+        requiresSetup: params.authConfig.source === 'unconfigured',
+        totpEnabled: Boolean(params.authConfig.totpSecret),
+        demoLoginAllowed: getEffectiveHubMode() === 'demo',
+        googleAuthEnabled: checkGoogleAuthConfigured(),
+        adminEmail: null,
+        adminUsername: null,
+        adminDisplayName: null,
+        adminAvatarDataUrl: null,
+        companyName: null,
+        idleTimeoutMinutes,
+        pinEnabled: false,
+        expiresAt: null,
+        passwordSource: params.authConfig.source,
+        passwordUpdatedAt: params.authConfig.passwordUpdatedAt,
+        recoveryCodesRemaining: params.authConfig.recoveryCodesRemaining,
+      };
+    }
+
+    const profile = await repo.getProfile();
+    const companyName =
+      settings.platform?.organizationName?.trim() ||
+      settings.platform?.platformName?.trim() ||
+      'HUB';
+
     return {
-      authenticated: params.authenticated,
+      authenticated: true,
+      locked: Boolean(params.locked),
       mode,
       liveReady: isEncryptionKeyConfigured(),
       requiresSetup: params.authConfig.source === 'unconfigured',
@@ -347,6 +430,12 @@ export function createHubApp(options: {
       demoLoginAllowed: getEffectiveHubMode() === 'demo',
       googleAuthEnabled: checkGoogleAuthConfigured(),
       adminEmail: params.adminEmail,
+      adminUsername: profile.username?.trim() || params.authConfig.username || 'BaoulyNelson',
+      adminDisplayName: profile.fullName || profile.username || params.authConfig.username || 'BaoulyNelson',
+      adminAvatarDataUrl: profile.avatarDataUrl ?? null,
+      companyName,
+      idleTimeoutMinutes,
+      pinEnabled: Boolean(params.authConfig.pinHash),
       expiresAt: params.expiresAt,
       passwordSource: params.authConfig.source,
       passwordUpdatedAt: params.authConfig.passwordUpdatedAt,
@@ -364,11 +453,26 @@ export function createHubApp(options: {
       session &&
       (session.demo || authConfig.source !== 'claimed' || (session.sv ?? 1) === authConfig.sessionVersion)
     ) {
+      if (session.locked) {
+        // Ne prolonge pas l'expiration pendant le verrouillage
+        res.json(
+          await buildAuthStateResponse({
+            authenticated: true,
+            locked: true,
+            authConfig,
+            adminEmail: session.sub,
+            expiresAt: new Date(session.exp).toISOString(),
+          }),
+        );
+        return;
+      }
+
       const refreshed = refreshSessionPayload(session);
       setSessionCookie(req, res, refreshed);
       res.json(
-        buildAuthStateResponse({
+        await buildAuthStateResponse({
           authenticated: true,
+          locked: false,
           authConfig,
           adminEmail: refreshed.sub,
           expiresAt: new Date(refreshed.exp).toISOString(),
@@ -377,13 +481,14 @@ export function createHubApp(options: {
       return;
     }
 
-    if (session) {
+    if (rawCookie) {
       clearSessionCookie(req, res);
     }
 
     res.json(
-      buildAuthStateResponse({
+      await buildAuthStateResponse({
         authenticated: false,
+        locked: false,
         authConfig,
         adminEmail: null,
         expiresAt: null,
@@ -404,7 +509,26 @@ export function createHubApp(options: {
       return;
     }
 
-    const email = parsed.data.email.toLowerCase();
+    const rawIdentifier = (parsed.data.email ?? parsed.data.identifier ?? '').trim();
+    const bare = stripDomainPrefix(rawIdentifier);
+    let email: string;
+    let username: string;
+
+    if (bare.includes('@')) {
+      email = bare.toLowerCase();
+      username = parsed.data.username?.trim() || 'BaoulyNelson';
+    } else {
+      const normalizedBare = bare.toLowerCase();
+      if (normalizedBare === 'baoulynelson' || normalizedBare === 'elconquistadorbaoulyn') {
+        email = 'elconquistadorbaoulyn@hub.local';
+        username = parsed.data.username?.trim() || 'BaoulyNelson';
+      } else {
+        const safeSlug = normalizedBare.replace(/[^a-z0-9._-]/g, '') || 'admin';
+        email = `${safeSlug}@hub.local`;
+        username = parsed.data.username?.trim() || bare;
+      }
+    }
+
     const strength = evaluatePasswordStrength(parsed.data.password, email);
     if (!strength.valid) {
       apiError(res, 400, 'WEAK_PASSWORD', strength.errorMessage ?? 'Mot de passe trop faible.');
@@ -413,9 +537,13 @@ export function createHubApp(options: {
 
     const nowIso = new Date().toISOString();
     const passwordHash = hashPassword(parsed.data.password);
+    const pinHash = parsed.data.pin ? hashPassword(parsed.data.pin) : null;
     const claimed = await repo.claimAdminCredentials({
       email,
+      username,
       passwordHash,
+      pinHash,
+      pinUpdatedAt: pinHash ? nowIso : null,
       claimedAt: nowIso,
       passwordUpdatedAt: nowIso,
       sessionVersion: 1,
@@ -443,8 +571,9 @@ export function createHubApp(options: {
 
     const updatedAuthConfig = await resolveAdminAuthConfig(repo);
     res.status(201).json(
-      buildAuthStateResponse({
+      await buildAuthStateResponse({
         authenticated: true,
+        locked: false,
         authConfig: updatedAuthConfig,
         adminEmail: email,
         expiresAt: new Date(session.exp).toISOString(),
@@ -460,9 +589,10 @@ export function createHubApp(options: {
     }
 
     const clientIp = req.ip || 'unknown';
-    const emailInput = parsed.data.email.toLowerCase();
+    const rawIdentifier = (parsed.data.identifier ?? parsed.data.email ?? '').trim();
+    const lockKey = rawIdentifier.toLowerCase();
 
-    if (isLoginLocked(clientIp, emailInput)) {
+    if (isLoginLocked(clientIp, lockKey)) {
       apiError(
         res,
         429,
@@ -478,29 +608,36 @@ export function createHubApp(options: {
       return;
     }
 
-    const emailMatches = emailInput === authConfig.email.toLowerCase();
-    const passwordValid = verifyPassword(parsed.data.password, authConfig.passwordHash);
+    const profile = await repo.getProfile();
+    const identifierMatches = matchesAdminIdentifier(rawIdentifier, authConfig, profile);
+    const candidateSecret = parsed.data.password;
+    const passwordValid = verifyPassword(candidateSecret, authConfig.passwordHash);
+    const pinValid = Boolean(
+      authConfig.pinHash &&
+        isValidPinFormat(candidateSecret) &&
+        verifyPassword(candidateSecret.trim(), authConfig.pinHash),
+    );
     const totpValid = authConfig.totpSecret
       ? verifyTotp(authConfig.totpSecret, parsed.data.totpCode ?? '')
       : true;
 
-    if (!emailMatches || !passwordValid || !totpValid) {
-      recordLoginFailure(clientIp, emailInput);
+    if (!identifierMatches || (!passwordValid && !pinValid) || !totpValid) {
+      recordLoginFailure(clientIp, lockKey);
       await repo.addAuditLog({
         id: crypto.randomUUID(),
         timestamp: new Date().toISOString(),
-        actor: emailInput,
+        actor: lockKey,
         action: 'auth.login_failed',
         targetType: 'auth',
         targetId: null,
-        targetLabel: emailInput,
+        targetLabel: lockKey,
         summary: 'Tentative de connexion échouée',
       });
       apiError(res, 401, 'INVALID_CREDENTIALS', 'Identifiants ou code 2FA invalides.');
       return;
     }
 
-    clearLoginFailures(clientIp, emailInput);
+    clearLoginFailures(clientIp, lockKey);
     const session = createSessionPayload(authConfig.email, false, Date.now(), authConfig.sessionVersion);
     setSessionCookie(req, res, session);
 
@@ -512,12 +649,15 @@ export function createHubApp(options: {
       targetType: 'auth',
       targetId: null,
       targetLabel: authConfig.email,
-      summary: 'Connexion super-administrateur réussie',
+      summary: pinValid && !passwordValid
+        ? 'Connexion super-administrateur réussie via PIN'
+        : 'Connexion super-administrateur réussie',
     });
 
     res.json(
-      buildAuthStateResponse({
+      await buildAuthStateResponse({
         authenticated: true,
+        locked: false,
         authConfig,
         adminEmail: authConfig.email,
         expiresAt: new Date(session.exp).toISOString(),
@@ -547,12 +687,150 @@ export function createHubApp(options: {
 
     const authConfig = await resolveAdminAuthConfig(repo);
     res.json(
-      buildAuthStateResponse({
+      await buildAuthStateResponse({
         authenticated: true,
+        locked: false,
         authConfig,
         adminEmail: session.sub,
         expiresAt: new Date(session.exp).toISOString(),
         overrideMode: 'demo',
+      }),
+    );
+  });
+
+  app.post('/api/hub/auth/lock', async (req, res) => {
+    const authConfig = await resolveAdminAuthConfig(repo);
+    const rawCookie = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const session = verifySessionToken(rawCookie);
+
+    if (
+      !session ||
+      (!session.demo && authConfig.source === 'claimed' && (session.sv ?? 1) !== authConfig.sessionVersion)
+    ) {
+      if (rawCookie) clearSessionCookie(req, res);
+      apiError(res, 401, 'UNAUTHORIZED', 'Authentification requise.');
+      return;
+    }
+
+    const lockedPayload = lockSessionPayload(session);
+    setSessionCookie(req, res, lockedPayload);
+
+    if (!session.locked) {
+      await repo.addAuditLog({
+        id: crypto.randomUUID(),
+        timestamp: new Date().toISOString(),
+        actor: session.sub,
+        action: 'auth.locked',
+        targetType: 'auth',
+        targetId: null,
+        targetLabel: session.sub,
+        summary: 'Verrouillage de la session Super-Admin',
+      });
+    }
+
+    res.json(
+      await buildAuthStateResponse({
+        authenticated: true,
+        locked: true,
+        authConfig,
+        adminEmail: session.sub,
+        expiresAt: new Date(lockedPayload.exp).toISOString(),
+        overrideMode: session.demo ? 'demo' : undefined,
+      }),
+    );
+  });
+
+  app.post('/api/hub/auth/unlock', async (req, res) => {
+    const authConfig = await resolveAdminAuthConfig(repo);
+    const rawCookie = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const session = verifySessionToken(rawCookie);
+
+    if (
+      !session ||
+      (!session.demo && authConfig.source === 'claimed' && (session.sv ?? 1) !== authConfig.sessionVersion)
+    ) {
+      if (rawCookie) clearSessionCookie(req, res);
+      apiError(res, 401, 'SESSION_EXPIRED', 'Votre session a expiré. Veuillez vous reconnecter.');
+      return;
+    }
+
+    const parsed = UnlockBodySchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      apiError(res, 400, 'INVALID_INPUT', 'Paramètres de réauthentification invalides.');
+      return;
+    }
+
+    const clientIp = req.ip || 'unknown';
+    if (isLoginLocked(clientIp, session.sub)) {
+      apiError(
+        res,
+        429,
+        'TOO_MANY_ATTEMPTS',
+        'Trop de tentatives de déverrouillage. Patientez quelques minutes avant de réessayer.',
+      );
+      return;
+    }
+
+    const hasServerPassword =
+      (authConfig.source === 'claimed' || authConfig.source === 'env') && Boolean(authConfig.passwordHash);
+
+    let verified = false;
+    if (hasServerPassword && authConfig.passwordHash) {
+      const candidateSecret = parsed.data.password ?? '';
+      const pwdOk = candidateSecret.length > 0 && verifyPassword(candidateSecret, authConfig.passwordHash);
+      const pinOk = Boolean(
+        authConfig.pinHash &&
+          isValidPinFormat(candidateSecret) &&
+          verifyPassword(candidateSecret.trim(), authConfig.pinHash),
+      );
+      const totpOk = authConfig.totpSecret
+        ? verifyTotp(authConfig.totpSecret, parsed.data.totpCode ?? '')
+        : true;
+      verified = (pwdOk || pinOk) && totpOk;
+    } else if (session.demo && getEffectiveHubMode() === 'demo') {
+      // En mode démonstration sans mot de passe local configuré, reprise explicite autorisée (jamais via mot de passe arbitraire)
+      verified = parsed.data.resumeDemo === true && !parsed.data.password;
+    }
+
+    if (!verified) {
+      recordLoginFailure(clientIp, session.sub);
+      await repo.addAuditLog({
+        id: crypto.randomUUID(),
+        timestamp: new Date().toISOString(),
+        actor: session.sub,
+        action: 'auth.unlock_failed',
+        targetType: 'auth',
+        targetId: null,
+        targetLabel: session.sub,
+        summary: 'Tentative de déverrouillage échouée',
+      });
+      apiError(res, 401, 'INVALID_CREDENTIALS', 'Mot de passe ou code de vérification invalide.');
+      return;
+    }
+
+    clearLoginFailures(clientIp, session.sub);
+    const unlockedPayload = unlockSessionPayload(session);
+    setSessionCookie(req, res, unlockedPayload);
+
+    await repo.addAuditLog({
+      id: crypto.randomUUID(),
+      timestamp: new Date().toISOString(),
+      actor: session.sub,
+      action: 'auth.unlocked',
+      targetType: 'auth',
+      targetId: null,
+      targetLabel: session.sub,
+      summary: 'Session déverrouillée après réauthentification',
+    });
+
+    res.json(
+      await buildAuthStateResponse({
+        authenticated: true,
+        locked: false,
+        authConfig,
+        adminEmail: session.sub,
+        expiresAt: new Date(unlockedPayload.exp).toISOString(),
+        overrideMode: session.demo ? 'demo' : undefined,
       }),
     );
   });
@@ -650,11 +928,95 @@ export function createHubApp(options: {
 
     const updatedConfig = await resolveAdminAuthConfig(repo);
     res.json(
-      buildAuthStateResponse({
+      await buildAuthStateResponse({
         authenticated: true,
+        locked: false,
         authConfig: updatedConfig,
         adminEmail: actorEmail,
         expiresAt: new Date(freshSession.exp).toISOString(),
+      }),
+    );
+  });
+
+  app.post('/api/hub/auth/pin', requireAuth, async (req, res) => {
+    if (req.hubSession?.demo) {
+      apiError(
+        res,
+        403,
+        'DEMO_SESSION',
+        'La configuration serveur du code PIN est désactivée pour une session de démonstration.',
+      );
+      return;
+    }
+
+    const parsed = PinUpdateBodySchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      apiError(res, 400, 'INVALID_INPUT', parsed.error.issues[0]?.message ?? 'Code PIN invalide.');
+      return;
+    }
+
+    const authConfig = await resolveAdminAuthConfig(repo);
+    if (authConfig.source === 'env') {
+      apiError(
+        res,
+        403,
+        'ENV_MANAGED',
+        'La gestion du code PIN local est désactivée lorsque HUB_ADMIN_PASSWORD_HASH est défini.',
+      );
+      return;
+    }
+    if (authConfig.source === 'unconfigured') {
+      apiError(
+        res,
+        400,
+        'PASSWORD_REQUIRED',
+        'Définissez d’abord un mot de passe local avant d’activer un code PIN.',
+      );
+      return;
+    }
+
+    const currentStored = await repo.getAdminCredentials();
+    if (!currentStored) {
+      apiError(res, 500, 'CREDENTIALS_MISSING', 'Identifiants administrateur introuvables.');
+      return;
+    }
+
+    const currentPwd = parsed.data.currentPassword ?? '';
+    if (!currentPwd || !verifyPassword(currentPwd, currentStored.passwordHash)) {
+      apiError(res, 401, 'INVALID_CURRENT_PASSWORD', 'Mot de passe actuel requis ou incorrect.');
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const nextPinHash = parsed.data.pin ? hashPassword(parsed.data.pin) : null;
+    await repo.saveAdminCredentials({
+      ...currentStored,
+      pinHash: nextPinHash,
+      pinUpdatedAt: nextPinHash ? nowIso : null,
+    });
+
+    const actor = req.hubSession?.sub ?? currentStored.email;
+    await repo.addAuditLog({
+      id: crypto.randomUUID(),
+      timestamp: nowIso,
+      actor,
+      action: 'auth.pin_updated',
+      targetType: 'auth',
+      targetId: null,
+      targetLabel: currentStored.email,
+      summary: nextPinHash
+        ? 'Code PIN rapide activé ou mis à jour'
+        : 'Code PIN rapide désactivé',
+    });
+
+    const updatedConfig = await resolveAdminAuthConfig(repo);
+    res.json(
+      await buildAuthStateResponse({
+        authenticated: true,
+        locked: false,
+        authConfig: updatedConfig,
+        adminEmail: actor,
+        expiresAt: new Date(req.hubSession!.exp).toISOString(),
       }),
     );
   });
@@ -832,8 +1194,9 @@ export function createHubApp(options: {
 
     const updatedConfig = await resolveAdminAuthConfig(repo);
     res.json(
-      buildAuthStateResponse({
+      await buildAuthStateResponse({
         authenticated: true,
+        locked: false,
         authConfig: updatedConfig,
         adminEmail: currentStored.email,
         expiresAt: new Date(freshSession.exp).toISOString(),
@@ -1022,19 +1385,23 @@ export function createHubApp(options: {
     }
   });
 
-  app.post('/api/hub/auth/logout', requireAuth, async (req, res) => {
-    const actor = req.hubSession?.sub ?? 'superadmin';
+  app.post('/api/hub/auth/logout', async (req, res) => {
+    const rawCookie = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const session = verifySessionToken(rawCookie);
     clearSessionCookie(req, res);
-    await repo.addAuditLog({
-      id: crypto.randomUUID(),
-      timestamp: new Date().toISOString(),
-      actor,
-      action: 'auth.logout',
-      targetType: 'auth',
-      targetId: null,
-      targetLabel: actor,
-      summary: 'Déconnexion du Hub',
-    });
+
+    if (session) {
+      await repo.addAuditLog({
+        id: crypto.randomUUID(),
+        timestamp: new Date().toISOString(),
+        actor: session.sub,
+        action: 'auth.logout',
+        targetType: 'auth',
+        targetId: null,
+        targetLabel: session.sub,
+        summary: 'Déconnexion du Hub',
+      });
+    }
     res.json({ ok: true });
   });
 
@@ -1516,8 +1883,40 @@ export function createHubApp(options: {
       return;
     }
 
-    const nextProfile: AdminProfile = parsed.data;
+    const currentProfile = await repo.getProfile();
+    const nextUsername = parsed.data.username?.trim() || currentProfile.username || 'BaoulyNelson';
+    const nextProfile: AdminProfile = {
+      ...parsed.data,
+      username: nextUsername,
+    };
     await repo.saveProfile(nextProfile);
+
+    if (!req.hubSession?.demo) {
+      const currentCreds = await repo.getAdminCredentials();
+      if (currentCreds) {
+        const nextEmail = nextProfile.email.trim().toLowerCase();
+        const credsChanged =
+          nextUsername !== (currentCreds.username ?? '') ||
+          nextEmail !== currentCreds.email.toLowerCase();
+        if (credsChanged) {
+          await repo.saveAdminCredentials({
+            ...currentCreds,
+            username: nextUsername,
+            email: nextEmail,
+          });
+          if (nextEmail !== currentCreds.email.toLowerCase()) {
+            const refreshedSession = createSessionPayload(
+              nextEmail,
+              false,
+              Date.now(),
+              currentCreds.sessionVersion ?? 1,
+            );
+            setSessionCookie(req, res, refreshedSession);
+          }
+        }
+      }
+    }
+
     await repo.addAuditLog({
       id: crypto.randomUUID(),
       timestamp: new Date().toISOString(),
@@ -1526,7 +1925,7 @@ export function createHubApp(options: {
       targetType: 'auth',
       targetId: null,
       targetLabel: nextProfile.fullName,
-      summary: `Mise à jour du profil Super-Admin (${nextProfile.fullName})`,
+      summary: `Mise à jour du profil Super-Admin (${nextProfile.fullName} · @${nextUsername})`,
     });
 
     res.json({ profile: nextProfile });

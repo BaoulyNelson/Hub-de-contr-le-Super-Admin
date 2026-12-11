@@ -1,17 +1,18 @@
-import { useState, type InputHTMLAttributes } from 'react';
+import { useState, type ComponentPropsWithRef } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 
-type PasswordInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & {
+type PasswordInputProps = Omit<ComponentPropsWithRef<'input'>, 'type'> & {
   id: string;
 };
 
-export function PasswordInput({ className = '', ...props }: PasswordInputProps) {
+export function PasswordInput({ className = '', ref, ...props }: PasswordInputProps) {
   const [visible, setVisible] = useState(false);
 
   return (
     <div className="relative">
       <input
         {...props}
+        ref={ref}
         type={visible ? 'text' : 'password'}
         className={`pr-11 ${className}`}
       />

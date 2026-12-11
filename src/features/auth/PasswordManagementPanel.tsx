@@ -22,6 +22,7 @@ export function PasswordManagementPanel({
   timezone,
   offline,
   onChangePassword,
+  onUpdatePin,
   onRegenerateRecoveryCodes,
 }: {
   authState: AuthSessionState;
@@ -29,6 +30,7 @@ export function PasswordManagementPanel({
   timezone: string;
   offline: boolean;
   onChangePassword: (input: { currentPassword?: string; newPassword: string }) => Promise<void>;
+  onUpdatePin?: (input: { currentPassword?: string; pin: string | null }) => Promise<void>;
   onRegenerateRecoveryCodes: (
     currentPassword?: string,
   ) => Promise<{ codes: string[]; remaining: number }>;
@@ -53,6 +55,13 @@ export function PasswordManagementPanel({
   const [copiedAllCodes, setCopiedAllCodes] = useState(false);
 
   const [envPreviewPassword, setEnvPreviewPassword] = useState('');
+
+  const [pinValue, setPinValue] = useState('');
+  const [pinConfirm, setPinConfirm] = useState('');
+  const [pinCurrentPwd, setPinCurrentPwd] = useState('');
+  const [savingPin, setSavingPin] = useState(false);
+  const [pinError, setPinError] = useState<string | null>(null);
+  const [pinSuccess, setPinSuccess] = useState<string | null>(null);
 
   async function handleCopyText(text: string, onSuccess: () => void) {
     try {
@@ -107,6 +116,57 @@ export function PasswordManagementPanel({
       );
     } finally {
       setSavingPwd(false);
+    }
+  }
+
+  async function handleSubmitPin(e: FormEvent) {
+    e.preventDefault();
+    if (!onUpdatePin) return;
+    setPinError(null);
+    setPinSuccess(null);
+
+    if (!/^\d{4,8}$/.test(pinValue.trim())) {
+      setPinError('Le code PIN doit contenir entre 4 et 8 chiffres.');
+      return;
+    }
+    if (pinValue.trim() !== pinConfirm.trim()) {
+      setPinError('Les deux codes PIN ne correspondent pas.');
+      return;
+    }
+
+    setSavingPin(true);
+    try {
+      await onUpdatePin({
+        currentPassword: requiresCurrentPassword ? pinCurrentPwd : undefined,
+        pin: pinValue.trim(),
+      });
+      setPinValue('');
+      setPinConfirm('');
+      setPinCurrentPwd('');
+      setPinSuccess('Code PIN enregistré. Vous pouvez désormais vous connecter ou déverrouiller par PIN.');
+    } catch (err) {
+      setPinError(err instanceof Error ? err.message : 'Impossible d’enregistrer le code PIN.');
+    } finally {
+      setSavingPin(false);
+    }
+  }
+
+  async function handleDisablePin() {
+    if (!onUpdatePin) return;
+    setPinError(null);
+    setPinSuccess(null);
+    setSavingPin(true);
+    try {
+      await onUpdatePin({
+        currentPassword: requiresCurrentPassword ? pinCurrentPwd : undefined,
+        pin: null,
+      });
+      setPinCurrentPwd('');
+      setPinSuccess('Code PIN rapide désactivé.');
+    } catch (err) {
+      setPinError(err instanceof Error ? err.message : 'Impossible de désactiver le code PIN.');
+    } finally {
+      setSavingPin(false);
     }
   }
 
@@ -414,6 +474,142 @@ export function PasswordManagementPanel({
           </form>
         )}
       </section>
+
+      {/* Code PIN rapide (4 à 8 chiffres) */}
+      {!isEnvManaged && onUpdatePin && (
+        <section className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-col justify-between gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center dark:border-slate-800">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Code PIN rapide (connexion et déverrouillage)
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                Définissez un code PIN numérique (4 à 8 chiffres) utilisable directement dans le champ « Mot de passe ou PIN ».
+              </p>
+            </div>
+            <span
+              className={`inline-flex shrink-0 items-center rounded-md border px-2.5 py-1 text-xs font-medium ${
+                authState.pinEnabled
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/70 dark:bg-emerald-950/50 dark:text-emerald-300'
+                  : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+              }`}
+            >
+              {authState.pinEnabled ? 'PIN activé' : 'Non configuré'}
+            </span>
+          </div>
+
+          <form onSubmit={handleSubmitPin} className="mt-5 space-y-4">
+            {pinError && (
+              <div
+                role="alert"
+                className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800 dark:border-red-900/70 dark:bg-red-950/60 dark:text-red-300"
+              >
+                {pinError}
+              </div>
+            )}
+
+            {pinSuccess && (
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800 dark:border-emerald-900/70 dark:bg-emerald-950/60 dark:text-emerald-300"
+              >
+                <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{pinSuccess}</span>
+              </div>
+            )}
+
+            {passwordSource === 'unconfigured' && mode === 'live' ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Définissez d’abord un mot de passe local ci-dessus pour activer un code PIN.
+              </p>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div>
+                    <label
+                      htmlFor="pin-new"
+                      className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+                    >
+                      Nouveau code PIN (4 à 8 chiffres)
+                    </label>
+                    <PasswordInput
+                      id="pin-new"
+                      inputMode="numeric"
+                      pattern="[0-9]{4,8}"
+                      maxLength={8}
+                      required
+                      value={pinValue}
+                      onChange={(e) => setPinValue(e.target.value.replace(/\D/g, ''))}
+                      placeholder="••••"
+                      className="mt-1.5 h-10 w-full rounded-md border border-slate-300 bg-white px-3 font-mono text-sm tracking-widest dark:border-slate-700 dark:bg-slate-950"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="pin-confirm"
+                      className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+                    >
+                      Confirmer le PIN
+                    </label>
+                    <PasswordInput
+                      id="pin-confirm"
+                      inputMode="numeric"
+                      pattern="[0-9]{4,8}"
+                      maxLength={8}
+                      required
+                      value={pinConfirm}
+                      onChange={(e) => setPinConfirm(e.target.value.replace(/\D/g, ''))}
+                      placeholder="••••"
+                      className="mt-1.5 h-10 w-full rounded-md border border-slate-300 bg-white px-3 font-mono text-sm tracking-widest dark:border-slate-700 dark:bg-slate-950"
+                    />
+                  </div>
+
+                  {requiresCurrentPassword && (
+                    <div>
+                      <label
+                        htmlFor="pin-current-pwd"
+                        className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+                      >
+                        Mot de passe actuel *
+                      </label>
+                      <PasswordInput
+                        id="pin-current-pwd"
+                        required
+                        autoComplete="current-password"
+                        value={pinCurrentPwd}
+                        onChange={(e) => setPinCurrentPwd(e.target.value)}
+                        className="mt-1.5 h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {authState.pinEnabled && (
+                    <button
+                      type="button"
+                      disabled={offline || savingPin}
+                      onClick={() => void handleDisablePin()}
+                      className="inline-flex h-10 items-center gap-2 rounded-md border border-slate-300 bg-white px-4 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    >
+                      Désactiver le PIN
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={offline || savingPin}
+                    className="inline-flex h-10 items-center gap-2 rounded-md bg-blue-600 px-4 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    <KeyRound className="h-4 w-4" aria-hidden="true" />
+                    <span>{savingPin ? 'Enregistrement…' : 'Enregistrer le code PIN'}</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </form>
+        </section>
+      )}
 
       {/* Codes de secours à usage unique */}
       {!isEnvManaged && (

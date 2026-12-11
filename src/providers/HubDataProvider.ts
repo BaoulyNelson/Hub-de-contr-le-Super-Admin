@@ -18,9 +18,10 @@ export interface HubDataProvider {
   readonly kind: 'mock' | 'http';
 
   getAuthState(): Promise<AuthSessionState>;
-  login(email: string, password: string, totpCode?: string): Promise<AuthSessionState>;
-  setupAdmin(email: string, password: string): Promise<AuthSessionState>;
+  login(identifier: string, password: string, totpCode?: string): Promise<AuthSessionState>;
+  setupAdmin(identifier: string, password: string): Promise<AuthSessionState>;
   changePassword(input: { currentPassword?: string; newPassword: string }): Promise<AuthSessionState>;
+  updatePin(input: { currentPassword?: string; pin: string | null }): Promise<AuthSessionState>;
   regenerateRecoveryCodes(currentPassword?: string): Promise<{ codes: string[]; remaining: number }>;
   resetPasswordWithRecoveryCode(input: {
     email: string;
@@ -28,6 +29,12 @@ export interface HubDataProvider {
     newPassword: string;
   }): Promise<AuthSessionState>;
   demoLogin(): Promise<AuthSessionState>;
+  lockSession(): Promise<AuthSessionState>;
+  unlockSession(input: {
+    password?: string;
+    totpCode?: string;
+    resumeDemo?: boolean;
+  }): Promise<AuthSessionState>;
   getGoogleAuthUrl(): Promise<{ url: string }>;
   logout(): Promise<void>;
 

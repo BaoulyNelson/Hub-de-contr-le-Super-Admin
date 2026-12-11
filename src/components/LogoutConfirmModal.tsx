@@ -5,6 +5,7 @@ import { formatDateTime } from '../lib/dates.ts';
 export function LogoutConfirmModal({
   open,
   adminEmail,
+  adminUsername,
   adminName,
   mode,
   expiresAt,
@@ -15,6 +16,7 @@ export function LogoutConfirmModal({
 }: {
   open: boolean;
   adminEmail: string | null;
+  adminUsername?: string | null;
   adminName?: string | null;
   mode: 'demo' | 'live';
   expiresAt: string | null;
@@ -85,12 +87,18 @@ export function LogoutConfirmModal({
             <span className="text-slate-500 dark:text-slate-400">Compte connecté</span>
             <span className="inline-flex items-center gap-1 font-medium text-slate-900 dark:text-slate-100">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-              {adminName || adminEmail || 'Super-Administrateur'}
+              {adminName || adminUsername || adminEmail || 'Super-Administrateur'}
             </span>
           </div>
+          {adminUsername && (
+            <div className="mt-1.5 flex items-center justify-between gap-2">
+              <span className="text-slate-500 dark:text-slate-400">Nom d’utilisateur</span>
+              <span className="font-mono text-slate-700 dark:text-slate-300">{adminUsername}</span>
+            </div>
+          )}
           {adminEmail && (
             <div className="mt-1.5 flex items-center justify-between gap-2">
-              <span className="text-slate-500 dark:text-slate-400">Identifiant</span>
+              <span className="text-slate-500 dark:text-slate-400">Adresse e-mail</span>
               <span className="font-mono text-slate-700 dark:text-slate-300">{adminEmail}</span>
             </div>
           )}

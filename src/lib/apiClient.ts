@@ -11,11 +11,17 @@ export class HubApiError extends Error {
 }
 
 type UnauthorizedHandler = () => void;
+type LockedHandler = () => void;
 
 let onUnauthorized: UnauthorizedHandler | null = null;
+let onLocked: LockedHandler | null = null;
 
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
   onUnauthorized = handler;
+}
+
+export function setLockedHandler(handler: LockedHandler | null): void {
+  onLocked = handler;
 }
 
 const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -58,10 +64,14 @@ export async function apiFetch<T>(
         body?.error?.message ||
         (response.status === 401
           ? 'Session expirée ou non authentifiée.'
-          : 'Erreur lors de la communication avec le serveur du Hub.');
+          : response.status === 423
+            ? 'Session verrouillée. Réauthentification requise.'
+            : 'Erreur lors de la communication avec le serveur du Hub.');
 
       if (response.status === 401 && onUnauthorized && !path.startsWith('/api/hub/auth/')) {
         onUnauthorized();
+      } else if (response.status === 423 && onLocked && !path.startsWith('/api/hub/auth/')) {
+        onLocked();
       }
       throw new HubApiError(response.status, errCode, errMsg);
     }

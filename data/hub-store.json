@@ -34,7 +34,7 @@
     "platform": {
       "platformName": "Hub de contrôle Super-Admin",
       "tagline": "Console de supervision SaaS multi-projets",
-      "organizationName": "Direction Plateforme",
+      "organizationName": "HUB",
       "logoDataUrl": null,
       "supportEmail": "support@plateforme.ht",
       "supportPhone": "",
@@ -45,10 +45,11 @@
     }
   },
   "profile": {
-    "fullName": "Super-Administrateur",
+    "fullName": "BaoulyNelson",
+    "username": "BaoulyNelson",
     "jobTitle": "Super-administrateur Plateforme",
     "department": "Direction & Administration",
-    "email": "superadmin@plateforme.ht",
+    "email": "elconquistadorbaoulyn@hub.local",
     "phone": "",
     "language": "Français",
     "city": "Port-au-Prince",

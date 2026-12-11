@@ -33,6 +33,7 @@ export function ProfileView({
   offline,
   onSaveProfile,
   onChangePassword,
+  onUpdatePin,
   onRegenerateRecoveryCodes,
 }: {
   profile: AdminProfile;
@@ -42,6 +43,7 @@ export function ProfileView({
   offline: boolean;
   onSaveProfile: (next: AdminProfile) => Promise<void>;
   onChangePassword: (input: { currentPassword?: string; newPassword: string }) => Promise<void>;
+  onUpdatePin?: (input: { currentPassword?: string; pin: string | null }) => Promise<void>;
   onRegenerateRecoveryCodes: (
     currentPassword?: string,
   ) => Promise<{ codes: string[]; remaining: number }>;
@@ -77,6 +79,14 @@ export function ProfileView({
     setError(null);
     setSaved(false);
 
+    const trimmedUsername = (form.username ?? '').trim();
+    if (!trimmedUsername || trimmedUsername.length < 2 || !/^[a-zA-Z0-9._-]+$/.test(trimmedUsername)) {
+      setError(
+        'Le nom d’utilisateur (connexion) doit contenir au moins 2 caractères (lettres, chiffres, points, tirets ou underscores).',
+      );
+      return;
+    }
+
     if (form.websiteOrLinkedIn.trim()) {
       try {
         const u = new URL(form.websiteOrLinkedIn.trim());
@@ -95,6 +105,7 @@ export function ProfileView({
       await onSaveProfile({
         ...form,
         fullName: form.fullName.trim(),
+        username: trimmedUsername,
         jobTitle: form.jobTitle.trim(),
         department: form.department.trim(),
         email: form.email.trim(),
@@ -141,6 +152,11 @@ export function ProfileView({
                   <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-50">
                     {form.fullName || 'Super-Administrateur'}
                   </h2>
+                  {form.username && (
+                    <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                      @{form.username}
+                    </span>
+                  )}
                   <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
                     <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                     Compte vérifié
@@ -248,6 +264,7 @@ export function ProfileView({
           timezone={timezone}
           offline={offline}
           onChangePassword={onChangePassword}
+          onUpdatePin={onUpdatePin}
           onRegenerateRecoveryCodes={onRegenerateRecoveryCodes}
         />
       ) : (
@@ -284,6 +301,25 @@ export function ProfileView({
                 onChange={(e) => setForm((f) => ({ ...f, fullName: e.target.value }))}
                 className="mt-1.5 h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
               />
+            </div>
+
+            <div>
+              <label htmlFor="prof-username" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Nom d’utilisateur (connexion) *
+              </label>
+              <input
+                id="prof-username"
+                type="text"
+                required
+                autoComplete="username"
+                value={form.username ?? ''}
+                onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))}
+                placeholder="Ex. BaoulyNelson"
+                className="mt-1.5 h-10 w-full rounded-md border border-slate-300 bg-white px-3 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+              />
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                Permet la connexion par nom d’utilisateur ou par e-mail.
+              </p>
             </div>
 
             <div>
@@ -469,6 +505,11 @@ export function ProfileView({
             )}
 
             <dl className="mt-4 space-y-2 border-t border-slate-100 pt-3 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
+              {form.username && (
+                <div>
+                  Identifiant session : <span className="font-mono">{form.username}</span>
+                </div>
+              )}
               <div>Langue préférée : {form.language}</div>
               {(form.city || form.country) && (
                 <div>Localisation : {[form.city, form.country].filter(Boolean).join(', ')}</div>

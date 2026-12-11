@@ -23,6 +23,7 @@ export function SettingsView({
   onSaveSettings,
   onSwitchProviderMode,
   onChangePassword,
+  onUpdatePin,
   onRegenerateRecoveryCodes,
 }: {
   settings: HubSettings;
@@ -33,6 +34,7 @@ export function SettingsView({
   onSaveSettings: (next: HubSettings) => Promise<void>;
   onSwitchProviderMode: (mode: 'demo' | 'live') => void;
   onChangePassword: (input: { currentPassword?: string; newPassword: string }) => Promise<void>;
+  onUpdatePin?: (input: { currentPassword?: string; pin: string | null }) => Promise<void>;
   onRegenerateRecoveryCodes: (
     currentPassword?: string,
   ) => Promise<{ codes: string[]; remaining: number }>;
@@ -68,6 +70,7 @@ export function SettingsView({
       const next: HubSettings = {
         ...form,
         globalSyncIntervalMinutes: Math.max(1, form.globalSyncIntervalMinutes),
+        idleTimeoutMinutes: Math.max(1, Math.min(240, form.idleTimeoutMinutes ?? 10)),
         retentionDays: Math.max(7, Math.min(365, form.retentionDays)),
         indicativeRatesPerBase: {
           HTG: parsedHtg,
@@ -160,6 +163,7 @@ export function SettingsView({
           timezone={settings.timezone}
           offline={offline}
           onChangePassword={onChangePassword}
+          onUpdatePin={onUpdatePin}
           onRegenerateRecoveryCodes={onRegenerateRecoveryCodes}
         />
       ) : (
@@ -218,7 +222,7 @@ export function SettingsView({
           <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             Collecte et affichage
           </h3>
-          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <label htmlFor="set-interval" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                 Intervalle global (min, min. 1)
@@ -233,6 +237,26 @@ export function SettingsView({
                   setForm((f) => ({
                     ...f,
                     globalSyncIntervalMinutes: Number.parseInt(e.target.value, 10) || 1,
+                  }))
+                }
+                className="mt-1.5 h-10 w-full rounded-md border border-slate-300 bg-white px-3 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="set-idle-timeout" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Verrouillage auto (min, défaut 10)
+              </label>
+              <input
+                id="set-idle-timeout"
+                type="number"
+                min={1}
+                max={240}
+                value={form.idleTimeoutMinutes ?? 10}
+                onChange={(e) =>
+                  setForm((f) => ({
+                    ...f,
+                    idleTimeoutMinutes: Number.parseInt(e.target.value, 10) || 10,
                   }))
                 }
                 className="mt-1.5 h-10 w-full rounded-md border border-slate-300 bg-white px-3 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"

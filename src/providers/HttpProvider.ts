@@ -23,22 +23,29 @@ export class HttpProvider implements HubDataProvider {
     return apiFetch<AuthSessionState>('/api/hub/auth/me');
   }
 
-  async login(email: string, password: string, totpCode?: string): Promise<AuthSessionState> {
+  async login(identifier: string, password: string, totpCode?: string): Promise<AuthSessionState> {
     return apiFetch<AuthSessionState>('/api/hub/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password, totpCode }),
+      body: JSON.stringify({ identifier, email: identifier, password, totpCode }),
     });
   }
 
-  async setupAdmin(email: string, password: string): Promise<AuthSessionState> {
+  async setupAdmin(identifier: string, password: string): Promise<AuthSessionState> {
     return apiFetch<AuthSessionState>('/api/hub/auth/setup', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ identifier, email: identifier, password }),
     });
   }
 
   async changePassword(input: { currentPassword?: string; newPassword: string }): Promise<AuthSessionState> {
     return apiFetch<AuthSessionState>('/api/hub/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  async updatePin(input: { currentPassword?: string; pin: string | null }): Promise<AuthSessionState> {
+    return apiFetch<AuthSessionState>('/api/hub/auth/pin', {
       method: 'POST',
       body: JSON.stringify(input),
     });
@@ -66,6 +73,24 @@ export class HttpProvider implements HubDataProvider {
     return apiFetch<AuthSessionState>('/api/hub/auth/demo-login', {
       method: 'POST',
       body: JSON.stringify({}),
+    });
+  }
+
+  async lockSession(): Promise<AuthSessionState> {
+    return apiFetch<AuthSessionState>('/api/hub/auth/lock', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  }
+
+  async unlockSession(input: {
+    password?: string;
+    totpCode?: string;
+    resumeDemo?: boolean;
+  }): Promise<AuthSessionState> {
+    return apiFetch<AuthSessionState>('/api/hub/auth/unlock', {
+      method: 'POST',
+      body: JSON.stringify(input),
     });
   }
 

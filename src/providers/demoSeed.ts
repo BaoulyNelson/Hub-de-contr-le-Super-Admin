@@ -23,7 +23,7 @@ function createPrng(seed: number): () => number {
 export const DEMO_DEFAULT_PLATFORM: PlatformConfig = {
   platformName: 'Hub de contrôle Super-Admin',
   tagline: 'Console de supervision SaaS multi-projets',
-  organizationName: 'Groupe SaaS Haïti',
+  organizationName: 'HUB',
   logoDataUrl: null,
   supportEmail: 'supervision@exemple.ht',
   supportPhone: '+509 4400-0000',
@@ -34,10 +34,11 @@ export const DEMO_DEFAULT_PLATFORM: PlatformConfig = {
 };
 
 export const DEMO_DEFAULT_PROFILE: AdminProfile = {
-  fullName: 'Super-Administrateur',
+  fullName: 'BaoulyNelson',
+  username: 'BaoulyNelson',
   jobTitle: 'Super-administrateur Plateforme',
   department: 'Direction & Administration',
-  email: 'superadmin@exemple.ht',
+  email: 'elconquistadorbaoulyn@hub.local',
   phone: '+509 4452-1822',
   language: 'Français',
   city: 'Port-au-Prince',
@@ -49,6 +50,7 @@ export const DEMO_DEFAULT_PROFILE: AdminProfile = {
 
 export const DEMO_DEFAULT_SETTINGS: HubSettings = {
   globalSyncIntervalMinutes: 5,
+  idleTimeoutMinutes: 10,
   timezone: 'America/Port-au-Prince',
   retentionDays: 90,
   preferredMode: 'demo',

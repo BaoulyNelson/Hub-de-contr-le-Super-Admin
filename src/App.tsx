@@ -6,6 +6,7 @@ import {
   FileText,
   FolderGit2,
   LayoutDashboard,
+  Lock,
   LogOut,
   Menu,
   Settings,
@@ -25,16 +26,19 @@ import type {
   ProjectInput,
   ProjectUpdateInput,
 } from './domain/hub.ts';
-import { setUnauthorizedHandler } from './lib/apiClient.ts';
+import { setLockedHandler, setUnauthorizedHandler } from './lib/apiClient.ts';
+import { useIdleAutoLock } from './hooks/useIdleAutoLock.ts';
 import type { HubDataProvider } from './providers/HubDataProvider.ts';
 import { HttpProvider } from './providers/HttpProvider.ts';
 import { MockProvider } from './providers/MockProvider.ts';
 import { HeaderClock } from './components/HeaderClock.tsx';
+import { IdleWarningModal } from './components/IdleWarningModal.tsx';
 import { LogoutConfirmModal } from './components/LogoutConfirmModal.tsx';
 import { OfflineBanner } from './components/OfflineBanner.tsx';
 import { ThemeToggle } from './components/ThemeToggle.tsx';
 import { AlertsView } from './features/alerts/AlertsView.tsx';
 import { AuditLogView } from './features/audit/AuditLogView.tsx';
+import { LockScreenView } from './features/auth/LockScreenView.tsx';
 import { LoginView } from './features/auth/LoginView.tsx';
 import { DashboardView } from './features/dashboard/DashboardView.tsx';
 import { ProfileView } from './features/profile/ProfileView.tsx';
@@ -51,7 +55,7 @@ type NavSection =
   | 'settings';
 
 export default function App() {
-  const [dark, setDark] = useState(false);
+  const [dark, setDark] = useState(true);
   const [offline, setOffline] = useState(
     typeof navigator !== 'undefined' ? !navigator.onLine : false,
   );
@@ -82,9 +86,31 @@ export default function App() {
   const [syncingIds, setSyncingIds] = useState<Set<string>>(new Set());
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [lockReason, setLockReason] = useState<'manual' | 'idle' | 'server' | null>(null);
+  const [sessionAnnouncement, setSessionAnnouncement] = useState('');
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const wipeSensitiveDataInMemory = useCallback(() => {
+    setOverview(null);
+    setProjectsList([]);
+    setAlerts([]);
+    setAuditLogs([]);
+    setAdminProfile(null);
+    setDataError(null);
+    setLogoutModalOpen(false);
+    setSidebarOpen(false);
+    setProfileMenuOpen(false);
+  }, []);
+
+  const resetAllStateInMemory = useCallback(() => {
+    wipeSensitiveDataInMemory();
+    setSection('dashboard');
+    setSelectedProjectId(null);
+    setPeriod('7d');
+    setLockReason(null);
+  }, [wipeSensitiveDataInMemory]);
 
   useEffect(() => {
     mainScrollRef.current?.scrollTo({ top: 0 });
@@ -131,15 +157,39 @@ export default function App() {
     };
   }, []);
 
-  // Gestion centralisée des 401
+  // Gestion centralisée des 401 et 423 SESSION_LOCKED
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      resetAllStateInMemory();
       setAuthState((prev) =>
-        prev ? { ...prev, authenticated: false, adminEmail: null, expiresAt: null } : null,
+        prev
+          ? {
+              ...prev,
+              authenticated: false,
+              locked: false,
+              adminEmail: null,
+              adminUsername: null,
+              adminDisplayName: null,
+              adminAvatarDataUrl: null,
+              companyName: null,
+              pinEnabled: false,
+              expiresAt: null,
+            }
+          : null,
       );
+      setSessionAnnouncement('Session expirée. Veuillez vous reconnecter.');
     });
-    return () => setUnauthorizedHandler(null);
-  }, []);
+    setLockedHandler(() => {
+      wipeSensitiveDataInMemory();
+      setLockReason('server');
+      setAuthState((prev) => (prev ? { ...prev, locked: true } : prev));
+      setSessionAnnouncement('Session verrouillée côté serveur.');
+    });
+    return () => {
+      setUnauthorizedHandler(null);
+      setLockedHandler(null);
+    };
+  }, [resetAllStateInMemory, wipeSensitiveDataInMemory]);
 
   // Vérification session au démarrage
   useEffect(() => {
@@ -150,12 +200,16 @@ export default function App() {
         if (!cancelled) {
           setAuthState(state);
           setProviderMode(state.mode);
+          if (state.locked) {
+            setLockReason('server');
+          }
         }
       })
       .catch(() => {
         if (!cancelled) {
           setAuthState({
             authenticated: false,
+            locked: false,
             mode: 'demo',
             liveReady: false,
             requiresSetup: false,
@@ -163,6 +217,10 @@ export default function App() {
             demoLoginAllowed: true,
             googleAuthEnabled: false,
             adminEmail: null,
+            adminUsername: null,
+            adminDisplayName: null,
+            companyName: null,
+            idleTimeoutMinutes: 10,
             expiresAt: null,
           });
         }
@@ -175,8 +233,108 @@ export default function App() {
     };
   }, [httpProvider]);
 
+  const isSessionActiveAndUnlocked = Boolean(authState?.authenticated && !authState.locked);
+
+  const handleLockSession = useCallback(
+    async (reason: 'manual' | 'idle' = 'manual') => {
+      if (!authState?.authenticated || authState.locked) return;
+      const capturedAvatar =
+        adminProfile?.avatarDataUrl ?? authState.adminAvatarDataUrl ?? null;
+      const capturedUsername =
+        adminProfile?.username?.trim() || authState.adminUsername || null;
+      const capturedDisplayName =
+        adminProfile?.fullName?.trim() || authState.adminDisplayName || null;
+      // Purge immédiate des données sensibles en mémoire (section/selectedProjectId/period restent en mémoire)
+      wipeSensitiveDataInMemory();
+      setLockReason(reason);
+      setAuthState((prev) =>
+        prev
+          ? {
+              ...prev,
+              locked: true,
+              adminAvatarDataUrl: prev.adminAvatarDataUrl || capturedAvatar,
+              adminUsername: capturedUsername ?? prev.adminUsername,
+              adminDisplayName: capturedDisplayName ?? prev.adminDisplayName,
+            }
+          : prev,
+      );
+      setSessionAnnouncement(
+        reason === 'idle'
+          ? 'Session verrouillée automatiquement pour inactivité.'
+          : 'Session verrouillée.',
+      );
+
+      if (!offline) {
+        try {
+          const lockedAuth = await httpProvider.lockSession();
+          setAuthState((prev) => ({
+            ...lockedAuth,
+            adminAvatarDataUrl: lockedAuth.adminAvatarDataUrl || capturedAvatar,
+            adminUsername:
+              providerMode === 'demo' && capturedUsername
+                ? capturedUsername
+                : lockedAuth.adminUsername,
+            adminDisplayName:
+              providerMode === 'demo' && capturedDisplayName
+                ? capturedDisplayName
+                : lockedAuth.adminDisplayName,
+            pinEnabled: lockedAuth.pinEnabled || Boolean(prev?.pinEnabled),
+            passwordSource:
+              lockedAuth.passwordSource === 'unconfigured' && prev?.passwordSource
+                ? prev.passwordSource
+                : lockedAuth.passwordSource,
+          }));
+        } catch {
+          // Si le serveur renvoie 401 ou est joignable plus tard, le verrou local reste effectif et le serveur sera vérifié au déverrouillage.
+        }
+      }
+    },
+    [
+      adminProfile?.avatarDataUrl,
+      adminProfile?.fullName,
+      adminProfile?.username,
+      authState?.adminAvatarDataUrl,
+      authState?.adminDisplayName,
+      authState?.adminUsername,
+      authState?.authenticated,
+      authState?.locked,
+      httpProvider,
+      offline,
+      providerMode,
+      wipeSensitiveDataInMemory,
+    ],
+  );
+
+  // Raccourci clavier Ctrl+L pour verrouiller immédiatement
+  useEffect(() => {
+    if (!isSessionActiveAndUnlocked) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        void handleLockSession('manual');
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handleLockSession, isSessionActiveAndUnlocked]);
+
+  const idleTimeoutMinutes =
+    overview?.settings.idleTimeoutMinutes ?? authState?.idleTimeoutMinutes ?? 10;
+
+  const {
+    warningOpen: idleWarningOpen,
+    secondsLeft: idleSecondsLeft,
+    stayConnected: handleStayConnected,
+  } = useIdleAutoLock({
+    enabled: isSessionActiveAndUnlocked,
+    idleTimeoutMinutes,
+    onAutoLock: () => {
+      void handleLockSession('idle');
+    },
+  });
+
   const refreshAllData = useCallback(async () => {
-    if (!authState?.authenticated) return;
+    if (!isSessionActiveAndUnlocked) return;
     setLoadingData(true);
     setDataError(null);
     try {
@@ -197,21 +355,21 @@ export default function App() {
     } finally {
       setLoadingData(false);
     }
-  }, [authState?.authenticated, provider, period]);
+  }, [isSessionActiveAndUnlocked, provider, period]);
 
   useEffect(() => {
     void refreshAllData();
   }, [refreshAllData]);
 
-  // Synchro automatique configurable (minimum 1 minute)
+  // Synchro automatique configurable (strictement coupée pendant le verrouillage)
   const intervalMin = Math.max(1, overview?.settings.globalSyncIntervalMinutes ?? 5);
   useEffect(() => {
-    if (!authState?.authenticated || offline) return;
+    if (!isSessionActiveAndUnlocked || offline) return;
     const timer = window.setInterval(() => {
       void provider.syncAll().then(() => refreshAllData());
     }, intervalMin * 60_000);
     return () => window.clearInterval(timer);
-  }, [authState?.authenticated, offline, intervalMin, provider, refreshAllData]);
+  }, [isSessionActiveAndUnlocked, offline, intervalMin, provider, refreshAllData]);
 
   async function handleSyncAll() {
     if (offline || syncingAll) return;
@@ -270,11 +428,30 @@ export default function App() {
   async function handleSaveProfile(next: AdminProfile) {
     const updated = await provider.updateProfile(next);
     setAdminProfile(updated);
+    setAuthState((prev) =>
+      prev
+        ? {
+            ...prev,
+            adminUsername: updated.username?.trim() || prev.adminUsername,
+            adminDisplayName: updated.fullName || prev.adminDisplayName,
+            adminEmail: updated.email?.trim()
+              ? updated.email.trim().toLowerCase()
+              : prev.adminEmail,
+            adminAvatarDataUrl: updated.avatarDataUrl ?? null,
+          }
+        : prev,
+    );
     await refreshAllData();
   }
 
   async function handleChangePassword(input: { currentPassword?: string; newPassword: string }) {
     const updatedAuth = await provider.changePassword(input);
+    setAuthState(updatedAuth);
+    await refreshAllData();
+  }
+
+  async function handleUpdatePin(input: { currentPassword?: string; pin: string | null }) {
+    const updatedAuth = await provider.updatePin(input);
     setAuthState(updatedAuth);
     await refreshAllData();
   }
@@ -288,32 +465,67 @@ export default function App() {
     return res;
   }
 
+  async function performFullLogout() {
+    await httpProvider.logout().catch(() => undefined);
+    resetAllStateInMemory();
+    const nextAuth = await httpProvider.getAuthState().catch(() => null);
+    setAuthState(
+      nextAuth ?? {
+        authenticated: false,
+        locked: false,
+        mode: 'demo',
+        liveReady: false,
+        requiresSetup: false,
+        totpEnabled: false,
+        demoLoginAllowed: true,
+        googleAuthEnabled: false,
+        adminEmail: null,
+        adminUsername: null,
+        adminDisplayName: null,
+        adminAvatarDataUrl: null,
+        companyName: null,
+        idleTimeoutMinutes: 10,
+        pinEnabled: false,
+        expiresAt: null,
+      },
+    );
+    setSessionAnnouncement('Déconnexion effectuée.');
+  }
+
   async function handleConfirmLogout() {
     setLoggingOut(true);
     try {
-      await httpProvider.logout().catch(() => undefined);
-      setOverview(null);
-      setAdminProfile(null);
-      setSelectedProjectId(null);
-      setLogoutModalOpen(false);
-      setSidebarOpen(false);
-      const nextAuth = await httpProvider.getAuthState().catch(() => null);
-      setAuthState(
-        nextAuth ?? {
-          authenticated: false,
-          mode: 'demo',
-          liveReady: false,
-          requiresSetup: false,
-          totpEnabled: false,
-          demoLoginAllowed: true,
-          googleAuthEnabled: false,
-          adminEmail: null,
-          expiresAt: null,
-        },
-      );
+      await performFullLogout();
     } finally {
       setLoggingOut(false);
     }
+  }
+
+  async function handleUnlockSession(input: {
+    password?: string;
+    totpCode?: string;
+    resumeDemo?: boolean;
+  }) {
+    const unlockedAuth = await provider.unlockSession(input);
+    setLockReason(null);
+    setAuthState((prev) => ({
+      ...unlockedAuth,
+      adminUsername:
+        providerMode === 'demo' && prev?.adminUsername
+          ? prev.adminUsername
+          : unlockedAuth.adminUsername,
+      adminDisplayName:
+        providerMode === 'demo' && prev?.adminDisplayName
+          ? prev.adminDisplayName
+          : unlockedAuth.adminDisplayName,
+      pinEnabled: unlockedAuth.pinEnabled || Boolean(prev?.pinEnabled && providerMode === 'demo'),
+      passwordSource:
+        unlockedAuth.passwordSource === 'unconfigured' && prev?.passwordSource && providerMode === 'demo'
+          ? prev.passwordSource
+          : unlockedAuth.passwordSource,
+    }));
+    setProviderMode(unlockedAuth.mode);
+    setSessionAnnouncement('Session déverrouillée.');
   }
 
   if (authLoading || !authState) {
@@ -329,26 +541,31 @@ export default function App() {
       <LoginView
         authState={authState}
         dark={dark}
+        offline={offline}
         onToggleDark={() => setDark((d) => !d)}
         onLogin={async (email, password, totp) => {
           const next = await httpProvider.login(email, password, totp);
           setAuthState(next);
           setProviderMode(next.mode);
+          setLockReason(null);
         }}
         onSetup={async (email, password) => {
           const next = await httpProvider.setupAdmin(email, password);
           setAuthState(next);
           setProviderMode(next.mode);
+          setLockReason(null);
         }}
         onResetPassword={async (input) => {
           const next = await httpProvider.resetPasswordWithRecoveryCode(input);
           setAuthState(next);
           setProviderMode(next.mode);
+          setLockReason(null);
         }}
         onDemoLogin={async () => {
           const next = await httpProvider.demoLogin();
           setAuthState(next);
           setProviderMode('demo');
+          setLockReason(null);
         }}
         getGoogleAuthUrl={() => httpProvider.getGoogleAuthUrl()}
         onGoogleAuthSuccess={async () => {
@@ -356,10 +573,25 @@ export default function App() {
           if (next.authenticated) {
             setAuthState(next);
             setProviderMode(next.mode);
+            setLockReason(null);
             return true;
           }
           return false;
         }}
+      />
+    );
+  }
+
+  if (authState.locked) {
+    return (
+      <LockScreenView
+        authState={authState}
+        dark={dark}
+        offline={offline}
+        lockReason={lockReason}
+        onToggleDark={() => setDark((d) => !d)}
+        onUnlock={handleUnlockSession}
+        onSwitchUser={performFullLogout}
       />
     );
   }
@@ -516,7 +748,7 @@ export default function App() {
                   {adminProfile?.fullName || 'Super-Administrateur'}
                 </div>
                 <div className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                  {authState.adminEmail}
+                  {adminProfile?.email || authState.adminEmail}
                 </div>
               </div>
             </button>
@@ -557,7 +789,18 @@ export default function App() {
               <HeaderClock timezone={timezone} />
             </div>
 
-            <div className="flex min-w-0 flex-1 items-center justify-end gap-2.5">
+            <div className="flex shrink-0 items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => void handleLockSession('manual')}
+                aria-label="Verrouiller la session (Ctrl+L)"
+                title="Verrouiller (Ctrl+L)"
+                className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="hidden xl:inline">Verrouiller</span>
+              </button>
+
               <ThemeToggle dark={dark} onToggle={() => setDark((d) => !d)} />
 
               <div ref={profileMenuRef} className="relative">
@@ -601,7 +844,7 @@ export default function App() {
                         {adminProfile?.fullName || 'Super-Administrateur'}
                       </div>
                       <div className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                        {authState.adminEmail}
+                        {adminProfile?.email || authState.adminEmail}
                       </div>
                     </div>
 
@@ -623,6 +866,19 @@ export default function App() {
                     >
                       <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
                       <span>Paramètres & Plateforme</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => void handleLockSession('manual')}
+                      className="flex w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>Verrouiller</span>
+                      </span>
+                      <kbd className="font-mono text-[10px] text-slate-400">Ctrl+L</kbd>
                     </button>
 
                     <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
@@ -721,29 +977,33 @@ export default function App() {
                   offline={offline}
                   onSaveProfile={handleSaveProfile}
                   onChangePassword={handleChangePassword}
+                  onUpdatePin={handleUpdatePin}
                   onRegenerateRecoveryCodes={handleRegenerateRecoveryCodes}
                 />
               ) : (
-                <div className="rounded-lg border border-slate-200 bg-white p-6 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
-                  Chargement du profil Super-Admin…
+                <div className="rounded-lg border border-slate-200 bg-white p-6 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+                  {dataError || (offline ? 'Vous êtes hors ligne. Impossible de charger le profil Super-Admin.' : 'Chargement du profil Super-Admin…')}
                 </div>
               )
             ) : section === 'audit' ? (
               <AuditLogView logs={auditLogs} timezone={timezone} />
+            ) : overview ? (
+              <SettingsView
+                settings={overview.settings}
+                authState={authState}
+                currentMode={providerMode}
+                liveReady={authState.liveReady}
+                offline={offline}
+                onSaveSettings={handleSaveSettings}
+                onSwitchProviderMode={(m) => setProviderMode(m)}
+                onChangePassword={handleChangePassword}
+                onUpdatePin={handleUpdatePin}
+                onRegenerateRecoveryCodes={handleRegenerateRecoveryCodes}
+              />
             ) : (
-              overview && (
-                <SettingsView
-                  settings={overview.settings}
-                  authState={authState}
-                  currentMode={providerMode}
-                  liveReady={authState.liveReady}
-                  offline={offline}
-                  onSaveSettings={handleSaveSettings}
-                  onSwitchProviderMode={(m) => setProviderMode(m)}
-                  onChangePassword={handleChangePassword}
-                  onRegenerateRecoveryCodes={handleRegenerateRecoveryCodes}
-                />
-              )
+              <div className="rounded-lg border border-slate-200 bg-white p-6 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+                {dataError || (offline ? 'Vous êtes hors ligne. Impossible de charger les paramètres.' : 'Chargement des paramètres du Hub…')}
+              </div>
             )}
             </main>
           </div>
@@ -801,9 +1061,21 @@ export default function App() {
         </button>
       </nav>
 
+      <div className="sr-only" aria-live="polite">
+        {sessionAnnouncement}
+      </div>
+
+      <IdleWarningModal
+        open={idleWarningOpen}
+        secondsLeft={idleSecondsLeft}
+        onStayConnected={handleStayConnected}
+        onLockNow={() => void handleLockSession('idle')}
+      />
+
       <LogoutConfirmModal
         open={logoutModalOpen}
-        adminEmail={authState.adminEmail}
+        adminEmail={adminProfile?.email || authState.adminEmail}
+        adminUsername={adminProfile?.username || authState.adminUsername}
         adminName={adminProfile?.fullName}
         mode={providerMode}
         expiresAt={authState.expiresAt}

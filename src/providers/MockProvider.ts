@@ -36,6 +36,7 @@ export class MockProvider implements HubDataProvider {
   private data: DemoSeedDataset;
   private demoPasswordUpdatedAt: string | null = null;
   private demoLastPassword: string | null = null;
+  private demoLastPin: string | null = null;
   private demoRecoveryCodesRemaining = 0;
 
   constructor(nowMs: number = Date.now()) {
@@ -75,17 +76,17 @@ export class MockProvider implements HubDataProvider {
     return apiFetch<AuthSessionState>('/api/hub/auth/me');
   }
 
-  async login(email: string, password: string, totpCode?: string): Promise<AuthSessionState> {
+  async login(identifier: string, password: string, totpCode?: string): Promise<AuthSessionState> {
     return apiFetch<AuthSessionState>('/api/hub/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password, totpCode }),
+      body: JSON.stringify({ identifier, email: identifier, password, totpCode }),
     });
   }
 
-  async setupAdmin(email: string, password: string): Promise<AuthSessionState> {
+  async setupAdmin(identifier: string, password: string): Promise<AuthSessionState> {
     return apiFetch<AuthSessionState>('/api/hub/auth/setup', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ identifier, email: identifier, password }),
     });
   }
 
@@ -117,7 +118,32 @@ export class MockProvider implements HubDataProvider {
       ...current,
       passwordSource: 'claimed',
       passwordUpdatedAt: this.demoPasswordUpdatedAt,
+      pinEnabled: Boolean(this.demoLastPin),
       recoveryCodesRemaining: this.demoRecoveryCodesRemaining,
+    };
+  }
+
+  async updatePin(input: { currentPassword?: string; pin: string | null }): Promise<AuthSessionState> {
+    if (this.demoLastPassword && input.currentPassword !== this.demoLastPassword) {
+      throw new Error('Mot de passe actuel incorrect (session démo).');
+    }
+    if (input.pin !== null && !/^\d{4,8}$/.test(input.pin.trim())) {
+      throw new Error('Le code PIN doit contenir entre 4 et 8 chiffres.');
+    }
+    this.demoLastPin = input.pin ? input.pin.trim() : null;
+    this.pushAudit(
+      'auth.pin_updated',
+      'auth',
+      null,
+      'demo-superadmin@hub.local',
+      this.demoLastPin
+        ? 'Configuration simulée du code PIN (mode démonstration)'
+        : 'Désactivation simulée du code PIN (mode démonstration)',
+    );
+    const current = await this.getAuthState();
+    return {
+      ...current,
+      pinEnabled: Boolean(this.demoLastPin),
     };
   }
 
@@ -162,6 +188,35 @@ export class MockProvider implements HubDataProvider {
     return apiFetch<AuthSessionState>('/api/hub/auth/demo-login', {
       method: 'POST',
       body: JSON.stringify({}),
+    });
+  }
+
+  async lockSession(): Promise<AuthSessionState> {
+    return apiFetch<AuthSessionState>('/api/hub/auth/lock', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  }
+
+  async unlockSession(input: {
+    password?: string;
+    totpCode?: string;
+    resumeDemo?: boolean;
+  }): Promise<AuthSessionState> {
+    if ((this.demoLastPassword || this.demoLastPin) && !input.resumeDemo) {
+      const okPwd = Boolean(this.demoLastPassword && input.password === this.demoLastPassword);
+      const okPin = Boolean(this.demoLastPin && input.password?.trim() === this.demoLastPin);
+      if (!okPwd && !okPin) {
+        throw new Error('Mot de passe ou PIN invalide.');
+      }
+      return apiFetch<AuthSessionState>('/api/hub/auth/unlock', {
+        method: 'POST',
+        body: JSON.stringify({ resumeDemo: true }),
+      });
+    }
+    return apiFetch<AuthSessionState>('/api/hub/auth/unlock', {
+      method: 'POST',
+      body: JSON.stringify(input),
     });
   }
 
