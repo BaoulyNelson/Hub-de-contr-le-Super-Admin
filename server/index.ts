@@ -284,10 +284,14 @@ export function createHubApp(options: {
   app.set('trust proxy', 1);
 
   const strictFrameDeny = process.env.HUB_STRICT_FRAME_DENY === 'true';
+  const forceHttpsHeaders = process.env.HUB_FORCE_SECURE_COOKIE === 'true';
 
   app.use(
     helmet({
       frameguard: strictFrameDeny ? { action: 'deny' } : false,
+      strictTransportSecurity: forceHttpsHeaders
+        ? { maxAge: 31536000, includeSubDomains: true }
+        : false,
       crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
       crossOriginResourcePolicy: { policy: 'cross-origin' },
       contentSecurityPolicy: {
@@ -303,6 +307,7 @@ export function createHubApp(options: {
           frameAncestors: strictFrameDeny
             ? ["'none'"]
             : ["'self'", 'https://aistudio.google.com', 'https://*.google.com'],
+          ...(forceHttpsHeaders ? {} : { upgradeInsecureRequests: null }),
         },
       },
       referrerPolicy: { policy: 'no-referrer' },
