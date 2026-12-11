@@ -273,6 +273,21 @@ export default function App() {
     await refreshAllData();
   }
 
+  async function handleChangePassword(input: { currentPassword?: string; newPassword: string }) {
+    const updatedAuth = await provider.changePassword(input);
+    setAuthState(updatedAuth);
+    await refreshAllData();
+  }
+
+  async function handleRegenerateRecoveryCodes(currentPassword?: string) {
+    const res = await provider.regenerateRecoveryCodes(currentPassword);
+    setAuthState((prev) =>
+      prev ? { ...prev, recoveryCodesRemaining: res.remaining } : prev,
+    );
+    await refreshAllData();
+    return res;
+  }
+
   async function handleConfirmLogout() {
     setLoggingOut(true);
     try {
@@ -322,6 +337,11 @@ export default function App() {
         }}
         onSetup={async (email, password) => {
           const next = await httpProvider.setupAdmin(email, password);
+          setAuthState(next);
+          setProviderMode(next.mode);
+        }}
+        onResetPassword={async (input) => {
+          const next = await httpProvider.resetPasswordWithRecoveryCode(input);
           setAuthState(next);
           setProviderMode(next.mode);
         }}
@@ -695,8 +715,13 @@ export default function App() {
               adminProfile ? (
                 <ProfileView
                   profile={adminProfile}
+                  authState={authState}
+                  mode={providerMode}
+                  timezone={timezone}
                   offline={offline}
                   onSaveProfile={handleSaveProfile}
+                  onChangePassword={handleChangePassword}
+                  onRegenerateRecoveryCodes={handleRegenerateRecoveryCodes}
                 />
               ) : (
                 <div className="rounded-lg border border-slate-200 bg-white p-6 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
@@ -709,11 +734,14 @@ export default function App() {
               overview && (
                 <SettingsView
                   settings={overview.settings}
+                  authState={authState}
                   currentMode={providerMode}
                   liveReady={authState.liveReady}
                   offline={offline}
                   onSaveSettings={handleSaveSettings}
                   onSwitchProviderMode={(m) => setProviderMode(m)}
+                  onChangePassword={handleChangePassword}
+                  onRegenerateRecoveryCodes={handleRegenerateRecoveryCodes}
                 />
               )
             )}

@@ -37,6 +37,31 @@ export class HttpProvider implements HubDataProvider {
     });
   }
 
+  async changePassword(input: { currentPassword?: string; newPassword: string }): Promise<AuthSessionState> {
+    return apiFetch<AuthSessionState>('/api/hub/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  async regenerateRecoveryCodes(currentPassword?: string): Promise<{ codes: string[]; remaining: number }> {
+    return apiFetch<{ codes: string[]; remaining: number }>('/api/hub/auth/recovery-codes/regenerate', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword }),
+    });
+  }
+
+  async resetPasswordWithRecoveryCode(input: {
+    email: string;
+    recoveryCode: string;
+    newPassword: string;
+  }): Promise<AuthSessionState> {
+    return apiFetch<AuthSessionState>('/api/hub/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
   async demoLogin(): Promise<AuthSessionState> {
     return apiFetch<AuthSessionState>('/api/hub/auth/demo-login', {
       method: 'POST',

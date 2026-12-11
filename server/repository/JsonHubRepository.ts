@@ -260,4 +260,9 @@ export class JsonHubRepository implements HubRepository {
     this.persist();
     return true;
   }
+
+  async saveAdminCredentials(record: StoredAdminRecord): Promise<void> {
+    this.state.adminCredentials = structuredClone(record);
+    this.persist();
+  }
 }

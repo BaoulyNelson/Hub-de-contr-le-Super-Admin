@@ -75,6 +75,9 @@ export type AuditAction =
   | 'auth.login_failed'
   | 'auth.logout'
   | 'auth.setup'
+  | 'auth.password_changed'
+  | 'auth.password_reset'
+  | 'auth.recovery_codes_regenerated'
   | 'project.created'
   | 'project.updated'
   | 'project.deleted'
@@ -226,4 +229,7 @@ export type AuthSessionState = {
   googleAuthEnabled: boolean;
   adminEmail: string | null;
   expiresAt: string | null;
+  passwordSource?: 'env' | 'claimed' | 'unconfigured';
+  passwordUpdatedAt?: string | null;
+  recoveryCodesRemaining?: number;
 };

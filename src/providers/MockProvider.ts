@@ -20,6 +20,7 @@ import type {
   SyncLogEntry,
 } from '../domain/hub.ts';
 import { apiFetch } from '../lib/apiClient.ts';
+import { evaluatePasswordStrength } from '../lib/passwordPolicy.ts';
 import { createDeterministicDemoDataset, type DemoSeedDataset } from './demoSeed.ts';
 import type { HubDataProvider } from './HubDataProvider.ts';
 
@@ -33,6 +34,9 @@ const PERIOD_HOURS: Record<PeriodOption, number> = {
 export class MockProvider implements HubDataProvider {
   readonly kind = 'mock' as const;
   private data: DemoSeedDataset;
+  private demoPasswordUpdatedAt: string | null = null;
+  private demoLastPassword: string | null = null;
+  private demoRecoveryCodesRemaining = 0;
 
   constructor(nowMs: number = Date.now()) {
     this.data = createDeterministicDemoDataset(nowMs);
@@ -82,6 +86,75 @@ export class MockProvider implements HubDataProvider {
     return apiFetch<AuthSessionState>('/api/hub/auth/setup', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
+    });
+  }
+
+  async changePassword(input: { currentPassword?: string; newPassword: string }): Promise<AuthSessionState> {
+    const strength = evaluatePasswordStrength(input.newPassword, 'demo-superadmin@hub.local');
+    if (!strength.valid) {
+      throw new Error(strength.errorMessage ?? 'Mot de passe trop faible.');
+    }
+    if (this.demoLastPassword && this.demoLastPassword === input.newPassword) {
+      throw new Error('Le nouveau mot de passe doit être différent du mot de passe actuel.');
+    }
+    if (this.demoLastPassword && input.currentPassword !== this.demoLastPassword) {
+      throw new Error('Le mot de passe actuel saisi est incorrect (session démo).');
+    }
+
+    const nowIso = new Date().toISOString();
+    this.demoLastPassword = input.newPassword;
+    this.demoPasswordUpdatedAt = nowIso;
+    this.pushAudit(
+      'auth.password_changed',
+      'auth',
+      null,
+      'demo-superadmin@hub.local',
+      'Modification simulée du mot de passe (mode démonstration)',
+    );
+
+    const current = await this.getAuthState();
+    return {
+      ...current,
+      passwordSource: 'claimed',
+      passwordUpdatedAt: this.demoPasswordUpdatedAt,
+      recoveryCodesRemaining: this.demoRecoveryCodesRemaining,
+    };
+  }
+
+  async regenerateRecoveryCodes(currentPassword?: string): Promise<{ codes: string[]; remaining: number }> {
+    if (this.demoLastPassword && currentPassword !== this.demoLastPassword) {
+      throw new Error('Mot de passe actuel requis ou incorrect (session démo).');
+    }
+    const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const codes: string[] = [];
+    const buf = new Uint32Array(12);
+    for (let i = 0; i < 8; i++) {
+      globalThis.crypto.getRandomValues(buf);
+      let raw = '';
+      for (let j = 0; j < 12; j++) {
+        raw += alphabet[buf[j] % alphabet.length];
+      }
+      codes.push(`${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`);
+    }
+    this.demoRecoveryCodesRemaining = codes.length;
+    this.pushAudit(
+      'auth.recovery_codes_regenerated',
+      'auth',
+      null,
+      'demo-superadmin@hub.local',
+      'Génération simulée de 8 codes de secours (mode démonstration)',
+    );
+    return { codes, remaining: codes.length };
+  }
+
+  async resetPasswordWithRecoveryCode(input: {
+    email: string;
+    recoveryCode: string;
+    newPassword: string;
+  }): Promise<AuthSessionState> {
+    return apiFetch<AuthSessionState>('/api/hub/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify(input),
     });
   }
 

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Building2, Check, Save, SlidersHorizontal } from 'lucide-react';
-import type { HubSettings } from '../../domain/hub.ts';
+import { Building2, Check, KeyRound, Save, SlidersHorizontal } from 'lucide-react';
+import type { AuthSessionState, HubSettings } from '../../domain/hub.ts';
+import { PasswordManagementPanel } from '../auth/PasswordManagementPanel.tsx';
 import { PlatformConfigView } from '../platform/PlatformConfigView.tsx';
 
 const TIMEZONES = [
@@ -11,22 +12,30 @@ const TIMEZONES = [
   'UTC',
 ];
 
-type SettingsTab = 'general' | 'platform';
+type SettingsTab = 'general' | 'platform' | 'security';
 
 export function SettingsView({
   settings,
+  authState,
   currentMode,
   liveReady,
   offline,
   onSaveSettings,
   onSwitchProviderMode,
+  onChangePassword,
+  onRegenerateRecoveryCodes,
 }: {
   settings: HubSettings;
+  authState: AuthSessionState;
   currentMode: 'demo' | 'live';
   liveReady: boolean;
   offline: boolean;
   onSaveSettings: (next: HubSettings) => Promise<void>;
   onSwitchProviderMode: (mode: 'demo' | 'live') => void;
+  onChangePassword: (input: { currentPassword?: string; newPassword: string }) => Promise<void>;
+  onRegenerateRecoveryCodes: (
+    currentPassword?: string,
+  ) => Promise<{ codes: string[]; remaining: number }>;
 }) {
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
   const [form, setForm] = useState<HubSettings>(structuredClone(settings));
@@ -120,6 +129,21 @@ export function SettingsView({
           <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Identité & Configuration de la plateforme</span>
         </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'security'}
+          onClick={() => setActiveTab('security')}
+          className={`inline-flex items-center gap-2 border-b-2 px-3 py-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+            activeTab === 'security'
+              ? 'border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400'
+              : 'border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+          }`}
+        >
+          <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Sécurité & Mots de passe</span>
+        </button>
       </div>
 
       {activeTab === 'platform' ? (
@@ -128,6 +152,15 @@ export function SettingsView({
           offline={offline}
           onSaveSettings={onSaveSettings}
           embedded
+        />
+      ) : activeTab === 'security' ? (
+        <PasswordManagementPanel
+          authState={authState}
+          mode={currentMode}
+          timezone={settings.timezone}
+          offline={offline}
+          onChangePassword={onChangePassword}
+          onRegenerateRecoveryCodes={onRegenerateRecoveryCodes}
         />
       ) : (
         <>

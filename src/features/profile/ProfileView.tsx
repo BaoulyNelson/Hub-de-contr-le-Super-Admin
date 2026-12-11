@@ -4,14 +4,17 @@ import {
   Check,
   CheckCircle2,
   Globe,
+  KeyRound,
   Mail,
   MapPin,
   Phone,
   Save,
   Trash2,
+  UserCircle,
 } from 'lucide-react';
-import type { AdminProfile } from '../../domain/hub.ts';
+import type { AdminProfile, AuthSessionState } from '../../domain/hub.ts';
 import { readSafeImageFile } from '../../lib/imageUpload.ts';
+import { PasswordManagementPanel } from '../auth/PasswordManagementPanel.tsx';
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -20,15 +23,30 @@ function getInitials(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
+type ProfileTab = 'identity' | 'security';
+
 export function ProfileView({
   profile,
+  authState,
+  mode,
+  timezone,
   offline,
   onSaveProfile,
+  onChangePassword,
+  onRegenerateRecoveryCodes,
 }: {
   profile: AdminProfile;
+  authState: AuthSessionState;
+  mode: 'demo' | 'live';
+  timezone: string;
   offline: boolean;
   onSaveProfile: (next: AdminProfile) => Promise<void>;
+  onChangePassword: (input: { currentPassword?: string; newPassword: string }) => Promise<void>;
+  onRegenerateRecoveryCodes: (
+    currentPassword?: string,
+  ) => Promise<{ codes: string[]; remaining: number }>;
 }) {
+  const [activeTab, setActiveTab] = useState<ProfileTab>('identity');
   const [form, setForm] = useState<AdminProfile>(structuredClone(profile));
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -186,16 +204,64 @@ export function ProfileView({
         </div>
       </section>
 
-      {error && (
-        <div
-          role="alert"
-          className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800 dark:border-red-900/70 dark:bg-red-950/60 dark:text-red-300"
+      {/* Onglets Profil : Identité vs Sécurité & Mot de passe */}
+      <div
+        role="tablist"
+        aria-label="Sections du profil Super-Admin"
+        className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'identity'}
+          onClick={() => setActiveTab('identity')}
+          className={`inline-flex items-center gap-2 border-b-2 px-3 py-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+            activeTab === 'identity'
+              ? 'border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400'
+              : 'border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+          }`}
         >
-          {error}
-        </div>
-      )}
+          <UserCircle className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Identité & Coordonnées</span>
+        </button>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'security'}
+          onClick={() => setActiveTab('security')}
+          className={`inline-flex items-center gap-2 border-b-2 px-3 py-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+            activeTab === 'security'
+              ? 'border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400'
+              : 'border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+          }`}
+        >
+          <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Sécurité & Mot de passe</span>
+        </button>
+      </div>
+
+      {activeTab === 'security' ? (
+        <PasswordManagementPanel
+          authState={authState}
+          mode={mode}
+          timezone={timezone}
+          offline={offline}
+          onChangePassword={onChangePassword}
+          onRegenerateRecoveryCodes={onRegenerateRecoveryCodes}
+        />
+      ) : (
+        <>
+          {error && (
+            <div
+              role="alert"
+              className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800 dark:border-red-900/70 dark:bg-red-950/60 dark:text-red-300"
+            >
+              {error}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* Formulaire Identité professionnelle */}
         <form
           onSubmit={handleSubmit}
@@ -424,6 +490,8 @@ export function ProfileView({
           </div>
         </aside>
       </div>
+        </>
+      )}
     </div>
   );
 }

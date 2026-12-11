@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import type { Request, Response } from 'express';
-import type { HubRepository } from './repository/HubRepository.ts';
+import type { HubRepository, StoredRecoveryCode } from './repository/HubRepository.ts';
 
 export const SESSION_COOKIE_NAME = 'hub_sa_session';
 const SESSION_SLIDING_TTL_MS = 2 * 60 * 60 * 1000; // 2 heures glissantes
@@ -23,6 +23,7 @@ export type SessionPayload = {
   iat: number;
   exp: number;
   maxExp: number;
+  sv?: number;
 };
 
 type FailureTracker = {
@@ -202,13 +203,19 @@ export function clearSessionCookie(req: Request, res: Response): void {
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
-export function createSessionPayload(email: string, demo: boolean, nowMs: number = Date.now()): SessionPayload {
+export function createSessionPayload(
+  email: string,
+  demo: boolean,
+  nowMs: number = Date.now(),
+  sessionVersion: number = 1,
+): SessionPayload {
   return {
     sub: email,
     demo,
     iat: nowMs,
     exp: nowMs + SESSION_SLIDING_TTL_MS,
     maxExp: nowMs + SESSION_MAX_TTL_MS,
+    sv: sessionVersion,
   };
 }
 
@@ -224,21 +231,49 @@ export async function resolveAdminAuthConfig(repo: HubRepository): Promise<{
   email: string | null;
   passwordHash: string | null;
   totpSecret: string | null;
+  passwordUpdatedAt: string | null;
+  sessionVersion: number;
+  recoveryCodesRemaining: number;
 }> {
   const envHash = process.env.HUB_ADMIN_PASSWORD_HASH?.trim();
   const envEmail = process.env.HUB_ADMIN_EMAIL?.trim() || 'superadmin@hub.local';
   const totpSecret = process.env.HUB_ADMIN_TOTP_SECRET?.trim() || null;
 
   if (envHash) {
-    return { source: 'env', email: envEmail, passwordHash: envHash, totpSecret };
+    return {
+      source: 'env',
+      email: envEmail,
+      passwordHash: envHash,
+      totpSecret,
+      passwordUpdatedAt: null,
+      sessionVersion: 1,
+      recoveryCodesRemaining: 0,
+    };
   }
 
   const claimed = await repo.getAdminCredentials();
   if (claimed) {
-    return { source: 'claimed', email: claimed.email, passwordHash: claimed.passwordHash, totpSecret };
+    const remaining = (claimed.recoveryCodes ?? []).filter((c) => !c.usedAt).length;
+    return {
+      source: 'claimed',
+      email: claimed.email,
+      passwordHash: claimed.passwordHash,
+      totpSecret,
+      passwordUpdatedAt: claimed.passwordUpdatedAt ?? claimed.claimedAt ?? null,
+      sessionVersion: claimed.sessionVersion ?? 1,
+      recoveryCodesRemaining: remaining,
+    };
   }
 
-  return { source: 'unconfigured', email: null, passwordHash: null, totpSecret };
+  return {
+    source: 'unconfigured',
+    email: null,
+    passwordHash: null,
+    totpSecret,
+    passwordUpdatedAt: null,
+    sessionVersion: 1,
+    recoveryCodesRemaining: 0,
+  };
 }
 
 export function verifyPassword(plainPassword: string, hash: string): boolean {
@@ -251,4 +286,61 @@ export function verifyPassword(plainPassword: string, hash: string): boolean {
 
 export function hashPassword(plainPassword: string): string {
   return bcrypt.hashSync(plainPassword, 12);
+}
+
+const RECOVERY_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+export function normalizeRecoveryCode(raw: string): string {
+  const stripped = raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (stripped.length !== 12) return stripped;
+  return `${stripped.slice(0, 4)}-${stripped.slice(4, 8)}-${stripped.slice(8, 12)}`;
+}
+
+export function generateRecoveryCodes(count: number = 8): {
+  plainCodes: string[];
+  stored: StoredRecoveryCode[];
+} {
+  const plainCodes: string[] = [];
+  const stored: StoredRecoveryCode[] = [];
+
+  for (let i = 0; i < count; i++) {
+    let raw = '';
+    for (let j = 0; j < 12; j++) {
+      raw += RECOVERY_CODE_ALPHABET[crypto.randomInt(RECOVERY_CODE_ALPHABET.length)];
+    }
+    const formatted = `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+    plainCodes.push(formatted);
+    stored.push({
+      hash: bcrypt.hashSync(formatted, 10),
+      usedAt: null,
+    });
+  }
+
+  return { plainCodes, stored };
+}
+
+export function consumeRecoveryCode(
+  storedCodes: StoredRecoveryCode[] | undefined,
+  candidateRaw: string,
+): { matched: boolean; nextCodes: StoredRecoveryCode[] } {
+  const normalized = normalizeRecoveryCode(candidateRaw);
+  const codes = (storedCodes ?? []).map((entry) => ({ ...entry }));
+  if (normalized.length !== 14) {
+    return { matched: false, nextCodes: codes };
+  }
+
+  let matchedIndex = -1;
+  for (let i = 0; i < codes.length; i++) {
+    if (codes[i].usedAt) continue;
+    if (verifyPassword(normalized, codes[i].hash) && matchedIndex === -1) {
+      matchedIndex = i;
+    }
+  }
+
+  if (matchedIndex === -1) {
+    return { matched: false, nextCodes: codes };
+  }
+
+  codes[matchedIndex].usedAt = new Date().toISOString();
+  return { matched: true, nextCodes: codes };
 }

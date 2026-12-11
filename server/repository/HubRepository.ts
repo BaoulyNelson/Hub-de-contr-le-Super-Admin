@@ -12,10 +12,18 @@ export type StoredProjectRecord = HubProject & {
   encryptedToken: EncryptedSecret | null;
 };
 
+export type StoredRecoveryCode = {
+  hash: string;
+  usedAt: string | null;
+};
+
 export type StoredAdminRecord = {
   email: string;
   passwordHash: string;
   claimedAt: string;
+  passwordUpdatedAt?: string;
+  sessionVersion?: number;
+  recoveryCodes?: StoredRecoveryCode[];
 };
 
 export interface HubRepository {
@@ -42,6 +50,7 @@ export interface HubRepository {
 
   getAdminCredentials(): Promise<StoredAdminRecord | null>;
   claimAdminCredentials(record: StoredAdminRecord): Promise<boolean>;
+  saveAdminCredentials(record: StoredAdminRecord): Promise<void>;
 }
 
 export function stripProjectSecret(record: StoredProjectRecord): HubProject {

@@ -13,7 +13,9 @@ import { PROJECT_ENVIRONMENTS, PROJECT_TYPES } from '../src/domain/telemetry.ts'
 import {
   clearLoginFailures,
   clearSessionCookie,
+  consumeRecoveryCode,
   createSessionPayload,
+  generateRecoveryCodes,
   hashPassword,
   isHttpsRequest,
   isLoginLocked,
@@ -27,6 +29,7 @@ import {
   verifyTotp,
   type SessionPayload,
 } from './auth.ts';
+import { evaluatePasswordStrength } from '../src/lib/passwordPolicy.ts';
 import { validateHttpsUrlSyntax } from './collector/ssrfGuard.ts';
 import { TelemetryCollectorService } from './collector/scheduler.ts';
 import {
@@ -78,7 +81,22 @@ const LoginBodySchema = z.object({
 
 const SetupBodySchema = z.object({
   email: z.string().trim().email('Adresse e-mail invalide'),
-  password: z.string().min(10, 'Le mot de passe doit contenir au moins 10 caractères').max(256),
+  password: z.string().min(10, 'Le mot de passe doit contenir au moins 10 caractères').max(128),
+});
+
+const ChangePasswordBodySchema = z.object({
+  currentPassword: z.string().max(256).optional(),
+  newPassword: z.string().min(10, 'Le nouveau mot de passe doit contenir au moins 10 caractères').max(128),
+});
+
+const RegenerateRecoveryCodesBodySchema = z.object({
+  currentPassword: z.string().max(256).optional(),
+});
+
+const ResetPasswordBodySchema = z.object({
+  email: z.string().trim().email('Adresse e-mail invalide'),
+  recoveryCode: z.string().trim().min(8, 'Code de secours invalide').max(32),
+  newPassword: z.string().min(10, 'Le nouveau mot de passe doit contenir au moins 10 caractères').max(128),
 });
 
 const ProjectCreateSchema = z.object({
@@ -287,56 +305,90 @@ export function createHubApp(options: {
   app.use('/api/hub', csrfMiddleware);
 
   // Middleware de session super-admin
-  const requireAuth = (req: Request, res: Response, next: NextFunction): void => {
-    const rawCookie = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = verifySessionToken(rawCookie);
-    if (!session) {
-      apiError(res, 401, 'UNAUTHORIZED', 'Authentification super-admin requise.');
-      return;
+  const requireAuth = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const rawCookie = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+      const session = verifySessionToken(rawCookie);
+      if (!session) {
+        apiError(res, 401, 'UNAUTHORIZED', 'Authentification super-admin requise.');
+        return;
+      }
+      if (!session.demo) {
+        const authConfig = await resolveAdminAuthConfig(repo);
+        if (authConfig.source === 'claimed' && (session.sv ?? 1) !== authConfig.sessionVersion) {
+          clearSessionCookie(req, res);
+          apiError(res, 401, 'SESSION_REVOKED', 'Session expirée suite à une modification du mot de passe.');
+          return;
+        }
+      }
+      const refreshed = refreshSessionPayload(session);
+      setSessionCookie(req, res, refreshed);
+      req.hubSession = refreshed;
+      next();
+    } catch (err) {
+      next(err);
     }
-    const refreshed = refreshSessionPayload(session);
-    setSessionCookie(req, res, refreshed);
-    req.hubSession = refreshed;
-    next();
   };
+
+  function buildAuthStateResponse(params: {
+    authenticated: boolean;
+    authConfig: Awaited<ReturnType<typeof resolveAdminAuthConfig>>;
+    adminEmail: string | null;
+    expiresAt: string | null;
+    overrideMode?: 'demo' | 'live';
+  }) {
+    const mode = params.overrideMode ?? getEffectiveHubMode();
+    return {
+      authenticated: params.authenticated,
+      mode,
+      liveReady: isEncryptionKeyConfigured(),
+      requiresSetup: params.authConfig.source === 'unconfigured',
+      totpEnabled: Boolean(params.authConfig.totpSecret),
+      demoLoginAllowed: getEffectiveHubMode() === 'demo',
+      googleAuthEnabled: checkGoogleAuthConfigured(),
+      adminEmail: params.adminEmail,
+      expiresAt: params.expiresAt,
+      passwordSource: params.authConfig.source,
+      passwordUpdatedAt: params.authConfig.passwordUpdatedAt,
+      recoveryCodesRemaining: params.authConfig.recoveryCodesRemaining,
+    };
+  }
 
   // ------------------------- Routes d'authentification -------------------------
   app.get('/api/hub/auth/me', async (req, res) => {
-    const mode = getEffectiveHubMode();
-    const liveReady = isEncryptionKeyConfigured();
-    const googleAuthEnabled = checkGoogleAuthConfigured();
     const authConfig = await resolveAdminAuthConfig(repo);
     const rawCookie = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
     const session = verifySessionToken(rawCookie);
 
-    if (session) {
+    if (
+      session &&
+      (session.demo || authConfig.source !== 'claimed' || (session.sv ?? 1) === authConfig.sessionVersion)
+    ) {
       const refreshed = refreshSessionPayload(session);
       setSessionCookie(req, res, refreshed);
-      res.json({
-        authenticated: true,
-        mode,
-        liveReady,
-        requiresSetup: authConfig.source === 'unconfigured',
-        totpEnabled: Boolean(authConfig.totpSecret),
-        demoLoginAllowed: mode === 'demo',
-        googleAuthEnabled,
-        adminEmail: refreshed.sub,
-        expiresAt: new Date(refreshed.exp).toISOString(),
-      });
+      res.json(
+        buildAuthStateResponse({
+          authenticated: true,
+          authConfig,
+          adminEmail: refreshed.sub,
+          expiresAt: new Date(refreshed.exp).toISOString(),
+        }),
+      );
       return;
     }
 
-    res.json({
-      authenticated: false,
-      mode,
-      liveReady,
-      requiresSetup: authConfig.source === 'unconfigured',
-      totpEnabled: Boolean(authConfig.totpSecret),
-      demoLoginAllowed: mode === 'demo',
-      googleAuthEnabled,
-      adminEmail: null,
-      expiresAt: null,
-    });
+    if (session) {
+      clearSessionCookie(req, res);
+    }
+
+    res.json(
+      buildAuthStateResponse({
+        authenticated: false,
+        authConfig,
+        adminEmail: null,
+        expiresAt: null,
+      }),
+    );
   });
 
   app.post('/api/hub/auth/setup', async (req, res) => {
@@ -353,11 +405,21 @@ export function createHubApp(options: {
     }
 
     const email = parsed.data.email.toLowerCase();
+    const strength = evaluatePasswordStrength(parsed.data.password, email);
+    if (!strength.valid) {
+      apiError(res, 400, 'WEAK_PASSWORD', strength.errorMessage ?? 'Mot de passe trop faible.');
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
     const passwordHash = hashPassword(parsed.data.password);
     const claimed = await repo.claimAdminCredentials({
       email,
       passwordHash,
-      claimedAt: new Date().toISOString(),
+      claimedAt: nowIso,
+      passwordUpdatedAt: nowIso,
+      sessionVersion: 1,
+      recoveryCodes: [],
     });
 
     if (!claimed) {
@@ -365,12 +427,12 @@ export function createHubApp(options: {
       return;
     }
 
-    const session = createSessionPayload(email, false);
+    const session = createSessionPayload(email, false, Date.now(), 1);
     setSessionCookie(req, res, session);
 
     await repo.addAuditLog({
       id: crypto.randomUUID(),
-      timestamp: new Date().toISOString(),
+      timestamp: nowIso,
       actor: email,
       action: 'auth.setup',
       targetType: 'auth',
@@ -379,17 +441,15 @@ export function createHubApp(options: {
       summary: 'Initialisation du compte super-administrateur',
     });
 
-    res.status(201).json({
-      authenticated: true,
-      mode: getEffectiveHubMode(),
-      liveReady: isEncryptionKeyConfigured(),
-      requiresSetup: false,
-      totpEnabled: Boolean(authConfig.totpSecret),
-      demoLoginAllowed: getEffectiveHubMode() === 'demo',
-      googleAuthEnabled: checkGoogleAuthConfigured(),
-      adminEmail: email,
-      expiresAt: new Date(session.exp).toISOString(),
-    });
+    const updatedAuthConfig = await resolveAdminAuthConfig(repo);
+    res.status(201).json(
+      buildAuthStateResponse({
+        authenticated: true,
+        authConfig: updatedAuthConfig,
+        adminEmail: email,
+        expiresAt: new Date(session.exp).toISOString(),
+      }),
+    );
   });
 
   app.post('/api/hub/auth/login', async (req, res) => {
@@ -441,7 +501,7 @@ export function createHubApp(options: {
     }
 
     clearLoginFailures(clientIp, emailInput);
-    const session = createSessionPayload(authConfig.email, false);
+    const session = createSessionPayload(authConfig.email, false, Date.now(), authConfig.sessionVersion);
     setSessionCookie(req, res, session);
 
     await repo.addAuditLog({
@@ -455,17 +515,14 @@ export function createHubApp(options: {
       summary: 'Connexion super-administrateur réussie',
     });
 
-    res.json({
-      authenticated: true,
-      mode: getEffectiveHubMode(),
-      liveReady: isEncryptionKeyConfigured(),
-      requiresSetup: false,
-      totpEnabled: Boolean(authConfig.totpSecret),
-      demoLoginAllowed: getEffectiveHubMode() === 'demo',
-      googleAuthEnabled: checkGoogleAuthConfigured(),
-      adminEmail: authConfig.email,
-      expiresAt: new Date(session.exp).toISOString(),
-    });
+    res.json(
+      buildAuthStateResponse({
+        authenticated: true,
+        authConfig,
+        adminEmail: authConfig.email,
+        expiresAt: new Date(session.exp).toISOString(),
+      }),
+    );
   });
 
   app.post('/api/hub/auth/demo-login', async (req, res) => {
@@ -489,17 +546,299 @@ export function createHubApp(options: {
     });
 
     const authConfig = await resolveAdminAuthConfig(repo);
-    res.json({
-      authenticated: true,
-      mode: 'demo',
-      liveReady: isEncryptionKeyConfigured(),
-      requiresSetup: authConfig.source === 'unconfigured',
-      totpEnabled: Boolean(authConfig.totpSecret),
-      demoLoginAllowed: true,
-      googleAuthEnabled: checkGoogleAuthConfigured(),
-      adminEmail: session.sub,
-      expiresAt: new Date(session.exp).toISOString(),
+    res.json(
+      buildAuthStateResponse({
+        authenticated: true,
+        authConfig,
+        adminEmail: session.sub,
+        expiresAt: new Date(session.exp).toISOString(),
+        overrideMode: 'demo',
+      }),
+    );
+  });
+
+  app.post('/api/hub/auth/change-password', requireAuth, async (req, res) => {
+    if (req.hubSession?.demo) {
+      apiError(
+        res,
+        403,
+        'DEMO_SESSION',
+        'La modification serveur du mot de passe est désactivée pour une session de démonstration.',
+      );
+      return;
+    }
+
+    const parsed = ChangePasswordBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      apiError(res, 400, 'INVALID_INPUT', parsed.error.issues[0]?.message ?? 'Données invalides.');
+      return;
+    }
+
+    const authConfig = await resolveAdminAuthConfig(repo);
+    if (authConfig.source === 'env') {
+      apiError(
+        res,
+        403,
+        'ENV_MANAGED',
+        'Le mot de passe est verrouillé par la variable d’environnement HUB_ADMIN_PASSWORD_HASH.',
+      );
+      return;
+    }
+
+    const actorEmail = (authConfig.email ?? req.hubSession?.sub ?? 'superadmin@hub.local').toLowerCase();
+    const strength = evaluatePasswordStrength(parsed.data.newPassword, actorEmail);
+    if (!strength.valid) {
+      apiError(res, 400, 'WEAK_PASSWORD', strength.errorMessage ?? 'Mot de passe trop faible.');
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    let nextSessionVersion = 1;
+
+    if (authConfig.source === 'unconfigured') {
+      await repo.saveAdminCredentials({
+        email: actorEmail,
+        passwordHash: hashPassword(parsed.data.newPassword),
+        claimedAt: nowIso,
+        passwordUpdatedAt: nowIso,
+        sessionVersion: 1,
+        recoveryCodes: [],
+      });
+    } else {
+      const currentStored = await repo.getAdminCredentials();
+      if (!currentStored) {
+        apiError(res, 500, 'CREDENTIALS_MISSING', 'Identifiants administrateur introuvables.');
+        return;
+      }
+      const currentPwd = parsed.data.currentPassword ?? '';
+      if (!currentPwd || !verifyPassword(currentPwd, currentStored.passwordHash)) {
+        apiError(res, 401, 'INVALID_CURRENT_PASSWORD', 'Le mot de passe actuel est incorrect.');
+        return;
+      }
+      if (verifyPassword(parsed.data.newPassword, currentStored.passwordHash)) {
+        apiError(
+          res,
+          400,
+          'SAME_PASSWORD',
+          'Le nouveau mot de passe doit être différent du mot de passe actuel.',
+        );
+        return;
+      }
+
+      nextSessionVersion = (currentStored.sessionVersion ?? 1) + 1;
+      await repo.saveAdminCredentials({
+        ...currentStored,
+        passwordHash: hashPassword(parsed.data.newPassword),
+        passwordUpdatedAt: nowIso,
+        sessionVersion: nextSessionVersion,
+      });
+    }
+
+    const freshSession = createSessionPayload(actorEmail, false, Date.now(), nextSessionVersion);
+    setSessionCookie(req, res, freshSession);
+
+    await repo.addAuditLog({
+      id: crypto.randomUUID(),
+      timestamp: nowIso,
+      actor: actorEmail,
+      action: 'auth.password_changed',
+      targetType: 'auth',
+      targetId: null,
+      targetLabel: actorEmail,
+      summary: 'Mot de passe Super-Admin modifié (autres sessions révoquées)',
     });
+
+    const updatedConfig = await resolveAdminAuthConfig(repo);
+    res.json(
+      buildAuthStateResponse({
+        authenticated: true,
+        authConfig: updatedConfig,
+        adminEmail: actorEmail,
+        expiresAt: new Date(freshSession.exp).toISOString(),
+      }),
+    );
+  });
+
+  app.post('/api/hub/auth/recovery-codes/regenerate', requireAuth, async (req, res) => {
+    if (req.hubSession?.demo) {
+      apiError(
+        res,
+        403,
+        'DEMO_SESSION',
+        'La génération serveur de codes de secours est désactivée en session démonstration.',
+      );
+      return;
+    }
+
+    const parsed = RegenerateRecoveryCodesBodySchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      apiError(res, 400, 'INVALID_INPUT', 'Requête invalide.');
+      return;
+    }
+
+    const authConfig = await resolveAdminAuthConfig(repo);
+    if (authConfig.source === 'env') {
+      apiError(
+        res,
+        403,
+        'ENV_MANAGED',
+        'Les codes de secours ne sont pas disponibles lorsque HUB_ADMIN_PASSWORD_HASH est défini.',
+      );
+      return;
+    }
+    if (authConfig.source === 'unconfigured') {
+      apiError(
+        res,
+        400,
+        'PASSWORD_REQUIRED',
+        'Définissez d’abord un mot de passe local avant de générer des codes de secours.',
+      );
+      return;
+    }
+
+    const currentStored = await repo.getAdminCredentials();
+    if (!currentStored) {
+      apiError(res, 500, 'CREDENTIALS_MISSING', 'Identifiants administrateur introuvables.');
+      return;
+    }
+
+    const currentPwd = parsed.data.currentPassword ?? '';
+    if (!currentPwd || !verifyPassword(currentPwd, currentStored.passwordHash)) {
+      apiError(res, 401, 'INVALID_CURRENT_PASSWORD', 'Mot de passe actuel requis ou incorrect.');
+      return;
+    }
+
+    const { plainCodes, stored } = generateRecoveryCodes(8);
+    await repo.saveAdminCredentials({
+      ...currentStored,
+      recoveryCodes: stored,
+    });
+
+    const actor = req.hubSession?.sub ?? currentStored.email;
+    await repo.addAuditLog({
+      id: crypto.randomUUID(),
+      timestamp: new Date().toISOString(),
+      actor,
+      action: 'auth.recovery_codes_regenerated',
+      targetType: 'auth',
+      targetId: null,
+      targetLabel: currentStored.email,
+      summary: 'Génération de 8 nouveaux codes de secours à usage unique',
+    });
+
+    res.json({
+      codes: plainCodes,
+      remaining: plainCodes.length,
+    });
+  });
+
+  app.post('/api/hub/auth/reset-password', async (req, res) => {
+    const parsed = ResetPasswordBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      apiError(res, 400, 'INVALID_INPUT', parsed.error.issues[0]?.message ?? 'Paramètres invalides.');
+      return;
+    }
+
+    const clientIp = req.ip || 'unknown';
+    const emailInput = parsed.data.email.toLowerCase();
+
+    if (isLoginLocked(clientIp, emailInput)) {
+      apiError(
+        res,
+        429,
+        'TOO_MANY_ATTEMPTS',
+        'Trop de tentatives. Patientez quelques minutes avant de réessayer.',
+      );
+      return;
+    }
+
+    const authConfig = await resolveAdminAuthConfig(repo);
+    if (authConfig.source !== 'claimed') {
+      apiError(
+        res,
+        403,
+        'RESET_UNAVAILABLE',
+        'La réinitialisation par code de secours n’est pas disponible pour cette configuration.',
+      );
+      return;
+    }
+
+    const currentStored = await repo.getAdminCredentials();
+    if (!currentStored) {
+      apiError(res, 403, 'RESET_UNAVAILABLE', 'Aucun compte local configuré.');
+      return;
+    }
+
+    const emailMatches = emailInput === currentStored.email.toLowerCase();
+    const consumed = consumeRecoveryCode(currentStored.recoveryCodes, parsed.data.recoveryCode);
+
+    if (!emailMatches || !consumed.matched) {
+      recordLoginFailure(clientIp, emailInput);
+      await repo.addAuditLog({
+        id: crypto.randomUUID(),
+        timestamp: new Date().toISOString(),
+        actor: emailInput,
+        action: 'auth.login_failed',
+        targetType: 'auth',
+        targetId: null,
+        targetLabel: emailInput,
+        summary: 'Tentative de réinitialisation par code de secours échouée',
+      });
+      apiError(res, 401, 'INVALID_RECOVERY_CODE', 'Adresse e-mail ou code de secours invalide.');
+      return;
+    }
+
+    const strength = evaluatePasswordStrength(parsed.data.newPassword, currentStored.email);
+    if (!strength.valid) {
+      apiError(res, 400, 'WEAK_PASSWORD', strength.errorMessage ?? 'Mot de passe trop faible.');
+      return;
+    }
+
+    if (verifyPassword(parsed.data.newPassword, currentStored.passwordHash)) {
+      apiError(
+        res,
+        400,
+        'SAME_PASSWORD',
+        'Le nouveau mot de passe doit être différent de l’ancien.',
+      );
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const nextSessionVersion = (currentStored.sessionVersion ?? 1) + 1;
+
+    await repo.saveAdminCredentials({
+      ...currentStored,
+      passwordHash: hashPassword(parsed.data.newPassword),
+      passwordUpdatedAt: nowIso,
+      sessionVersion: nextSessionVersion,
+      recoveryCodes: consumed.nextCodes,
+    });
+
+    clearLoginFailures(clientIp, emailInput);
+    const freshSession = createSessionPayload(currentStored.email, false, Date.now(), nextSessionVersion);
+    setSessionCookie(req, res, freshSession);
+
+    await repo.addAuditLog({
+      id: crypto.randomUUID(),
+      timestamp: nowIso,
+      actor: currentStored.email,
+      action: 'auth.password_reset',
+      targetType: 'auth',
+      targetId: null,
+      targetLabel: currentStored.email,
+      summary: 'Réinitialisation du mot de passe via code de secours (sessions révoquées)',
+    });
+
+    const updatedConfig = await resolveAdminAuthConfig(repo);
+    res.json(
+      buildAuthStateResponse({
+        authenticated: true,
+        authConfig: updatedConfig,
+        adminEmail: currentStored.email,
+        expiresAt: new Date(freshSession.exp).toISOString(),
+      }),
+    );
   });
 
   app.get('/api/hub/auth/google/url', (req, res) => {
@@ -654,7 +993,7 @@ export function createHubApp(options: {
 
       clearLoginFailures(clientIp, email);
       const mode = getEffectiveHubMode();
-      const session = createSessionPayload(email, mode === 'demo');
+      const session = createSessionPayload(email, mode === 'demo', Date.now(), authConfig.sessionVersion);
       setSessionCookie(req, res, session);
 
       await repo.addAuditLog({
