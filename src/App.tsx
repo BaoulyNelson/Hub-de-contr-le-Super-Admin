@@ -91,6 +91,9 @@ export default function App() {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
+  const faviconLogo = overview
+    ? overview.settings.platform?.logoDataUrl ?? null
+    : authState?.platformLogoDataUrl ?? null;
 
   const wipeSensitiveDataInMemory = useCallback(() => {
     setOverview(null);
@@ -144,6 +147,34 @@ export default function App() {
     const customName = overview?.settings.platform?.platformName?.trim();
     document.title = customName || 'Hub de contrôle Super-Admin';
   }, [overview?.settings.platform?.platformName]);
+
+  useEffect(() => {
+    if (!faviconLogo) return;
+
+    const mimeType = /^data:(image\/(?:png|jpeg|webp));base64,/i.exec(faviconLogo)?.[1];
+    if (!mimeType) return;
+
+    const iconLinks = Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel~="icon"]'));
+    const originalIcons = iconLinks.map((link) => ({
+      link,
+      href: link.getAttribute('href'),
+      type: link.getAttribute('type'),
+    }));
+
+    iconLinks.forEach((link) => {
+      link.href = faviconLogo;
+      link.type = mimeType;
+    });
+
+    return () => {
+      originalIcons.forEach(({ link, href, type }) => {
+        if (href === null) link.removeAttribute('href');
+        else link.setAttribute('href', href);
+        if (type === null) link.removeAttribute('type');
+        else link.setAttribute('type', type);
+      });
+    };
+  }, [faviconLogo]);
 
   // Surveillance état réseau navigateur
   useEffect(() => {

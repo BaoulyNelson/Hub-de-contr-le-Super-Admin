@@ -238,6 +238,7 @@ export type AuthSessionState = {
   adminUsername?: string | null;
   adminDisplayName?: string | null;
   adminAvatarDataUrl?: string | null;
+  platformLogoDataUrl?: string | null;
   companyName?: string | null;
   idleTimeoutMinutes?: number;
   pinEnabled?: boolean;

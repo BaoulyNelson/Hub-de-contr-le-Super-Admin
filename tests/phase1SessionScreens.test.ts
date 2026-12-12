@@ -11,7 +11,10 @@ import {
   verifySessionToken,
 } from '../server/auth.ts';
 import { createHubApp } from '../server/index.ts';
-import { JsonHubRepository } from '../server/repository/JsonHubRepository.ts';
+import {
+  DEFAULT_PLATFORM_CONFIG,
+  JsonHubRepository,
+} from '../server/repository/JsonHubRepository.ts';
 import { computeIdleTimers } from '../src/hooks/useIdleAutoLock.ts';
 
 function extractCookiePair(res: Response): string {
@@ -31,6 +34,16 @@ test('Phase 1 — Verrouillage réel serveur, réauthentification correcte/incor
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-phase1-'));
   const storePath = path.join(tmpDir, 'store.json');
   const repo = new JsonHubRepository(storePath);
+  const publicLogo = 'data:image/png;base64,iVBORw0KGgo=';
+  const initialSettings = await repo.getSettings();
+  await repo.saveSettings({
+    ...initialSettings,
+    platform: {
+      ...DEFAULT_PLATFORM_CONFIG,
+      ...(initialSettings.platform ?? {}),
+      logoDataUrl: publicLogo,
+    },
+  });
   const collector = new TelemetryCollectorService(repo);
   const app = createHubApp({ repo, collector });
 
@@ -51,6 +64,7 @@ test('Phase 1 — Verrouillage réel serveur, réauthentification correcte/incor
     assert.equal(preAuthJson.adminEmail, null);
     assert.equal(preAuthJson.adminDisplayName, null);
     assert.equal(preAuthJson.companyName, null);
+    assert.equal(preAuthJson.platformLogoDataUrl, publicLogo);
     assert.equal(preAuthJson.idleTimeoutMinutes, 10);
 
     // 2. Setup Super-Admin initial
