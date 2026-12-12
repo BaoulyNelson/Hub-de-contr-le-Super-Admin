@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import path from 'node:path';
 import cookieParser from 'cookie-parser';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
@@ -352,6 +353,29 @@ export function createHubApp(options: {
   };
 
   app.use('/api/hub', csrfMiddleware);
+
+  app.get('/api/hub/share/logo', (req, res, next) => {
+    void repo
+      .getSettings()
+      .then((settings) => {
+        const dataUrl = settings.platform?.logoDataUrl;
+        const match = dataUrl
+          ? /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/i.exec(dataUrl)
+          : null;
+        res.setHeader('Cache-Control', 'public, max-age=300');
+
+        if (match) {
+          const contentType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1];
+          res.type(contentType).send(Buffer.from(match[2], 'base64'));
+          return;
+        }
+
+        res.sendFile(path.resolve(process.cwd(), 'public/share-default.png'), (err) => {
+          if (err) next(err);
+        });
+      })
+      .catch(next);
+  });
 
   // Middleware de session super-admin (bloque aussi les sessions verrouillées)
   const requireAuth = async (req: Request, res: Response, next: NextFunction): Promise<void> => {

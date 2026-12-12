@@ -5,7 +5,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { TelemetryCollectorService } from '../server/collector/scheduler.ts';
 import { createHubApp, SafeImageDataUrlSchema } from '../server/index.ts';
-import { JsonHubRepository } from '../server/repository/JsonHubRepository.ts';
+import {
+  DEFAULT_PLATFORM_CONFIG,
+  JsonHubRepository,
+} from '../server/repository/JsonHubRepository.ts';
 
 test('Validation image : accepte PNG/JPEG/WebP valides et rejette SVG ou payloads invalides', () => {
   assert.equal(SafeImageDataUrlSchema.safeParse('data:image/png;base64,iVBORw0KGgo=').success, true);
@@ -18,6 +21,54 @@ test('Validation image : accepte PNG/JPEG/WebP valides et rejette SVG ou payload
     false,
   );
   assert.equal(SafeImageDataUrlSchema.safeParse('javascript:alert(1)').success, false);
+});
+
+test('Métadonnées de partage : Open Graph et Twitter pointent vers le logo public', () => {
+  const html = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+  const imageUrl = 'https://baouly.onrender.com/api/hub/share/logo';
+
+  assert.ok(html.includes(`<meta property="og:image" content="${imageUrl}" />`));
+  assert.ok(html.includes(`<meta name="twitter:image" content="${imageUrl}" />`));
+});
+
+test('Aperçu de partage : expose le logo de plateforme sans authentification et fournit une image de secours', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-share-image-'));
+  const repo = new JsonHubRepository(path.join(tmpDir, 'store.json'));
+  const collector = new TelemetryCollectorService(repo);
+  const app = createHubApp({ repo, collector });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+
+  try {
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Adresse invalide');
+    const imageUrl = `http://127.0.0.1:${addr.port}/api/hub/share/logo`;
+
+    const fallbackResponse = await fetch(imageUrl);
+    assert.equal(fallbackResponse.status, 200);
+    assert.match(fallbackResponse.headers.get('content-type') ?? '', /^image\/png/);
+    assert.ok((await fallbackResponse.arrayBuffer()).byteLength > 0);
+
+    const logoBytes = Buffer.from('iVBORw0KGgo=', 'base64');
+    const settings = await repo.getSettings();
+    await repo.saveSettings({
+      ...settings,
+      platform: {
+        ...(settings.platform ?? DEFAULT_PLATFORM_CONFIG),
+        logoDataUrl: `data:image/png;base64,${logoBytes.toString('base64')}`,
+      },
+    });
+
+    const logoResponse = await fetch(imageUrl);
+    assert.equal(logoResponse.status, 200);
+    assert.match(logoResponse.headers.get('content-type') ?? '', /^image\/png/);
+    assert.deepEqual(Buffer.from(await logoResponse.arrayBuffer()), logoBytes);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((err) => (err ? reject(err) : resolve()));
+    });
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 async function startGoogleOAuthFlow(baseUrl: string): Promise<{ state: string; stateCookiePair: string }> {
