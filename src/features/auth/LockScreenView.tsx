@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { ArrowRight, Loader2, ShieldCheck, UserRound } from 'lucide-react';
+import { ArrowRight, Loader2, ShieldCheck } from 'lucide-react';
 import type { AuthSessionState } from '../../domain/hub.ts';
+import { getProfileAvatarSource } from '../../lib/profileAvatar.ts';
 import { DesktopAuthBackdrop } from '../../components/DesktopAuthBackdrop.tsx';
 import { PasswordInput } from '../../components/PasswordInput.tsx';
 
@@ -255,15 +256,11 @@ export function LockScreenView({
         >
           {/* Avatar circulaire centré (avec photo de profil si déjà définie en session) */}
           <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border border-slate-300 bg-white text-slate-700 shadow-xs dark:border-white/25 dark:bg-[#1e3754] dark:text-white">
-            {authState.adminAvatarDataUrl ? (
-              <img
-                src={authState.adminAvatarDataUrl}
-                alt={identity.domainUser}
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <UserRound className="h-9 w-9 stroke-[1.75]" aria-hidden="true" />
-            )}
+            <img
+              src={getProfileAvatarSource(authState.adminAvatarDataUrl)}
+              alt={identity.domainUser}
+              className="h-full w-full object-cover"
+            />
           </div>
 
           <h1 className="mt-5 text-[22px] font-bold tracking-tight text-slate-900 dark:text-white">

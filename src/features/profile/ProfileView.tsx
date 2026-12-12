@@ -14,14 +14,8 @@ import {
 } from 'lucide-react';
 import type { AdminProfile, AuthSessionState } from '../../domain/hub.ts';
 import { readSafeImageFile } from '../../lib/imageUpload.ts';
+import { getProfileAvatarSource } from '../../lib/profileAvatar.ts';
 import { PasswordManagementPanel } from '../auth/PasswordManagementPanel.tsx';
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'SA';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
 
 type ProfileTab = 'identity' | 'security';
 
@@ -123,8 +117,6 @@ export function ProfileView({
     }
   }
 
-  const initials = getInitials(form.fullName);
-
   return (
     <div className="space-y-6">
       {/* En-tête de profil */}
@@ -134,17 +126,11 @@ export function ProfileView({
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
               <div className="relative -mt-12 h-24 w-24 shrink-0 overflow-hidden rounded-xl border-4 border-white bg-slate-100 shadow-sm dark:border-slate-900 dark:bg-slate-800">
-                {form.avatarDataUrl ? (
-                  <img
-                    src={form.avatarDataUrl}
-                    alt={`Photo de profil de ${form.fullName}`}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center font-mono text-xl font-semibold text-slate-700 dark:text-slate-200">
-                    {initials}
-                  </div>
-                )}
+                <img
+                  src={getProfileAvatarSource(form.avatarDataUrl)}
+                  alt={`Photo de profil de ${form.fullName}`}
+                  className="h-full w-full object-cover"
+                />
               </div>
 
               <div className="space-y-1 pt-1 sm:pt-3">
@@ -473,17 +459,11 @@ export function ProfileView({
 
             <div className="mt-4 flex items-center gap-3">
               <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800">
-                {form.avatarDataUrl ? (
-                  <img
-                    src={form.avatarDataUrl}
-                    alt="Aperçu avatar"
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center font-mono text-sm font-semibold text-slate-700 dark:text-slate-200">
-                    {initials}
-                  </div>
-                )}
+                <img
+                  src={getProfileAvatarSource(form.avatarDataUrl)}
+                  alt="Aperçu avatar"
+                  className="h-full w-full object-cover"
+                />
               </div>
               <div className="min-w-0">
                 <div className="truncate text-sm font-semibold text-slate-900 dark:text-slate-50">

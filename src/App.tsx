@@ -26,6 +26,7 @@ import type {
   ProjectUpdateInput,
 } from './domain/hub.ts';
 import { setLockedHandler, setUnauthorizedHandler } from './lib/apiClient.ts';
+import { getProfileAvatarSource } from './lib/profileAvatar.ts';
 import { useIdleAutoLock } from './hooks/useIdleAutoLock.ts';
 import type { HubDataProvider } from './providers/HubDataProvider.ts';
 import { HttpProvider } from './providers/HttpProvider.ts';
@@ -738,15 +739,11 @@ export default function App() {
               className="flex w-full items-center gap-2.5 rounded-md p-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-100 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                {adminProfile?.avatarDataUrl ? (
-                  <img
-                    src={adminProfile.avatarDataUrl}
-                    alt={adminProfile.fullName}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  (adminProfile?.fullName || 'SA').slice(0, 2).toUpperCase()
-                )}
+                <img
+                  src={getProfileAvatarSource(adminProfile?.avatarDataUrl)}
+                  alt={adminProfile?.fullName || 'Photo de profil'}
+                  className="h-full w-full object-cover"
+                />
               </div>
               <div className="min-w-0 flex-1">
                 <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
@@ -814,15 +811,11 @@ export default function App() {
                   className="flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-2 py-1 text-left transition-colors hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950 dark:hover:bg-slate-800"
                 >
                   <div className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-100 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                    {adminProfile?.avatarDataUrl ? (
-                      <img
-                        src={adminProfile.avatarDataUrl}
-                        alt={adminProfile.fullName}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      (adminProfile?.fullName || 'SA').slice(0, 2).toUpperCase()
-                    )}
+                    <img
+                      src={getProfileAvatarSource(adminProfile?.avatarDataUrl)}
+                      alt={adminProfile?.fullName || 'Photo de profil'}
+                      className="h-full w-full object-cover"
+                    />
                   </div>
                   <div className="hidden min-w-0 max-w-[160px] sm:block">
                     <div className="truncate text-xs font-semibold leading-tight text-slate-900 dark:text-slate-100">
