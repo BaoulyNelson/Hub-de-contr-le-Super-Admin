@@ -21,7 +21,6 @@ export function SettingsView({
   liveReady,
   offline,
   onSaveSettings,
-  onSwitchProviderMode,
   onChangePassword,
   onUpdatePin,
   onRegenerateRecoveryCodes,
@@ -32,7 +31,6 @@ export function SettingsView({
   liveReady: boolean;
   offline: boolean;
   onSaveSettings: (next: HubSettings) => Promise<void>;
-  onSwitchProviderMode: (mode: 'demo' | 'live') => void;
   onChangePassword: (input: { currentPassword?: string; newPassword: string }) => Promise<void>;
   onUpdatePin?: (input: { currentPassword?: string; pin: string | null }) => Promise<void>;
   onRegenerateRecoveryCodes: (
@@ -168,44 +166,15 @@ export function SettingsView({
         />
       ) : (
         <>
-          {/* Mode Démo / Réel */}
           <section className="rounded-lg border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-              <div>
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Source de données active ({currentMode === 'demo' ? 'Mode Démonstration' : 'Mode Réel'})
-                </h3>
-                <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                  {liveReady
-                    ? 'Le collecteur serveur est configuré avec une clé de chiffrement AES-256-GCM.'
-                    : 'En attente de HUB_ENCRYPTION_KEY et HUB_MODE=live pour collecter des endpoints réels.'}
-                </p>
-              </div>
-              <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-950">
-                <button
-                  type="button"
-                  onClick={() => onSwitchProviderMode('demo')}
-                  className={`rounded px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${
-                    currentMode === 'demo'
-                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  Mode démo
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSwitchProviderMode('live')}
-                  className={`rounded px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${
-                    currentMode === 'live'
-                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  Mode réel (API Hub)
-                </button>
-              </div>
-            </div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Source de données : API Hub
+            </h3>
+            <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+              {liveReady
+                ? 'Les données sont chargées depuis le serveur Hub.'
+                : 'Le serveur Hub n’est pas encore prêt à collecter les données des projets.'}
+            </p>
           </section>
 
           <form onSubmit={handleSubmit} className="space-y-6">

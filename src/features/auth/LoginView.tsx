@@ -112,7 +112,6 @@ export function LoginView({
   onLogin,
   onSetup,
   onResetPassword,
-  onDemoLogin,
   getGoogleAuthUrl,
   onGoogleAuthSuccess,
 }: {
@@ -127,7 +126,6 @@ export function LoginView({
     recoveryCode: string;
     newPassword: string;
   }) => Promise<void>;
-  onDemoLogin: () => Promise<void>;
   getGoogleAuthUrl: () => Promise<{ url: string }>;
   onGoogleAuthSuccess: () => Promise<boolean>;
 }) {
@@ -370,22 +368,6 @@ export function LoginView({
     }
   }
 
-  async function handleDemoClick() {
-    if (offline) {
-      setError('Vous êtes hors ligne. Le démarrage de session nécessite le serveur local.');
-      return;
-    }
-    setError(null);
-    setSubmitting(true);
-    try {
-      await onDemoLogin();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Impossible d’ouvrir la session démo.');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
   async function handleGoogleClick() {
     if (!authState.googleAuthEnabled) return;
     if (offline) {
@@ -460,19 +442,6 @@ export function LoginView({
           </button>
         )}
 
-        {authState.demoLoginAllowed && (
-          <button
-            type="button"
-            onClick={handleDemoClick}
-            disabled={anyLoading || offline}
-            className="inline-flex items-center gap-1.5 transition-colors hover:text-slate-900 hover:underline disabled:opacity-50 dark:hover:text-white/90"
-          >
-            {submitting && !googleSubmitting && (
-              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-            )}
-            <span>Mode démonstration</span>
-          </button>
-        )}
       </div>
     ) : undefined;
 

@@ -10,7 +10,7 @@ import {
   signSessionToken,
   verifySessionToken,
 } from '../server/auth.ts';
-import { createHubApp } from '../server/index.ts';
+import { createHubApp, getEffectiveHubMode } from '../server/index.ts';
 import {
   DEFAULT_PLATFORM_CONFIG,
   JsonHubRepository,
@@ -21,6 +21,22 @@ function extractCookiePair(res: Response): string {
   const header = res.headers.get('set-cookie') ?? '';
   return header.split(';')[0] ?? '';
 }
+
+test('Le mode réel est imposé en production même si le mode démo est configuré', () => {
+  const prevMode = process.env.HUB_MODE;
+  const prevNodeEnv = process.env.NODE_ENV;
+  process.env.HUB_MODE = 'demo';
+  process.env.NODE_ENV = 'production';
+
+  try {
+    assert.equal(getEffectiveHubMode(), 'live');
+  } finally {
+    if (prevMode === undefined) delete process.env.HUB_MODE;
+    else process.env.HUB_MODE = prevMode;
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+  }
+});
 
 test('Phase 1 — Verrouillage réel serveur, réauthentification correcte/incorrecte, limitation et blocage 423 des données', async () => {
   const prevKey = process.env.HUB_ENCRYPTION_KEY;

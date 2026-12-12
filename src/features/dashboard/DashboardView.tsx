@@ -40,7 +40,6 @@ export function DashboardView({
   onSyncProject,
   onOpenProject,
   onAddProject,
-  onSwitchToDemo,
   onOpenAlerts,
 }: {
   overview: HubOverview | null;
@@ -57,7 +56,6 @@ export function DashboardView({
   onSyncProject: (projectId: string) => void;
   onOpenProject: (projectId: string) => void;
   onAddProject: () => void;
-  onSwitchToDemo?: () => void;
   onOpenAlerts: () => void;
 }) {
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
@@ -87,27 +85,16 @@ export function DashboardView({
     return (
       <EmptyState
         title="Aucun projet connecté"
-        description="Connectez votre premier projet SaaS exposant l’endpoint de télémétrie v1.0, ou explorez la console avec le jeu de démonstration."
+        description="Connectez votre premier projet SaaS exposant l’endpoint de télémétrie v1.0 pour afficher ses données ici."
         actions={
-          <>
-            <button
-              type="button"
-              onClick={onAddProject}
-              className="inline-flex h-10 items-center gap-2 rounded-md bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>Ajouter un projet</span>
-            </button>
-            {onSwitchToDemo && (
-              <button
-                type="button"
-                onClick={onSwitchToDemo}
-                className="inline-flex h-10 items-center rounded-md border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-              >
-                Essayer le mode démo
-              </button>
-            )}
-          </>
+          <button
+            type="button"
+            onClick={onAddProject}
+            className="inline-flex h-10 items-center gap-2 rounded-md bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Ajouter un projet</span>
+          </button>
         }
       />
     );

@@ -259,6 +259,7 @@ const SettingsUpdateSchema = z.object({
 });
 
 export function getEffectiveHubMode(): 'demo' | 'live' {
+  if (process.env.NODE_ENV === 'production') return 'live';
   return process.env.HUB_MODE?.trim().toLowerCase() === 'live' ? 'live' : 'demo';
 }
 

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
   Bell,
   ChevronDown,
   FileText,
@@ -66,7 +65,7 @@ export default function App() {
 
   const [authState, setAuthState] = useState<AuthSessionState | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [providerMode, setProviderMode] = useState<'demo' | 'live'>('demo');
+  const [providerMode, setProviderMode] = useState<'demo' | 'live'>('live');
 
   const provider: HubDataProvider = providerMode === 'demo' ? mockProvider : httpProvider;
 
@@ -241,11 +240,11 @@ export default function App() {
           setAuthState({
             authenticated: false,
             locked: false,
-            mode: 'demo',
+            mode: 'live',
             liveReady: false,
             requiresSetup: false,
             totpEnabled: false,
-            demoLoginAllowed: true,
+            demoLoginAllowed: false,
             googleAuthEnabled: false,
             adminEmail: null,
             adminUsername: null,
@@ -504,11 +503,11 @@ export default function App() {
       nextAuth ?? {
         authenticated: false,
         locked: false,
-        mode: 'demo',
+        mode: 'live',
         liveReady: false,
         requiresSetup: false,
         totpEnabled: false,
-        demoLoginAllowed: true,
+        demoLoginAllowed: false,
         googleAuthEnabled: false,
         adminEmail: null,
         adminUsername: null,
@@ -592,12 +591,6 @@ export default function App() {
           setProviderMode(next.mode);
           setLockReason(null);
         }}
-        onDemoLogin={async () => {
-          const next = await httpProvider.demoLogin();
-          setAuthState(next);
-          setProviderMode('demo');
-          setLockReason(null);
-        }}
         getGoogleAuthUrl={() => httpProvider.getGoogleAuthUrl()}
         onGoogleAuthSuccess={async () => {
           const next = await httpProvider.getAuthState();
@@ -662,25 +655,6 @@ export default function App() {
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      {/* Bandeau permanent Mode Démonstration */}
-      {providerMode === 'demo' && (
-        <div
-          role="status"
-          className="flex shrink-0 flex-wrap items-center justify-center gap-3 border-b border-amber-300 bg-amber-100 px-4 py-1.5 text-xs font-semibold text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200"
-        >
-          <span>MODE DÉMONSTRATION — données fictives (aucun serveur externe contacté)</span>
-          {authState.liveReady && (
-            <button
-              type="button"
-              onClick={() => setProviderMode('live')}
-              className="underline hover:no-underline"
-            >
-              Basculer en mode réel
-            </button>
-          )}
-        </div>
-      )}
-
       <OfflineBanner offline={offline} />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -783,10 +757,6 @@ export default function App() {
                 </div>
               </div>
             </button>
-            <div className="mt-2 flex items-center gap-1.5 px-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-              <Activity className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{providerMode === 'demo' ? 'Provider : Démo' : 'Provider : Collecteur HTTP'}</span>
-            </div>
             <button
               type="button"
               onClick={() => setLogoutModalOpen(true)}
@@ -965,9 +935,6 @@ export default function App() {
                 onSyncProject={(id) => void handleSyncProject(id)}
                 onOpenProject={(id) => setSelectedProjectId(id)}
                 onAddProject={() => navigateTo('projects')}
-                onSwitchToDemo={
-                  providerMode === 'live' ? () => setProviderMode('demo') : undefined
-                }
                 onOpenAlerts={() => navigateTo('alerts')}
               />
             ) : section === 'projects' ? (
@@ -1026,7 +993,6 @@ export default function App() {
                 liveReady={authState.liveReady}
                 offline={offline}
                 onSaveSettings={handleSaveSettings}
-                onSwitchProviderMode={(m) => setProviderMode(m)}
                 onChangePassword={handleChangePassword}
                 onUpdatePin={handleUpdatePin}
                 onRegenerateRecoveryCodes={handleRegenerateRecoveryCodes}
@@ -1108,7 +1074,6 @@ export default function App() {
         adminEmail={adminProfile?.email || authState.adminEmail}
         adminUsername={adminProfile?.username || authState.adminUsername}
         adminName={adminProfile?.fullName}
-        mode={providerMode}
         expiresAt={authState.expiresAt}
         timezone={timezone}
         loading={loggingOut}

@@ -7,7 +7,6 @@ export function LogoutConfirmModal({
   adminEmail,
   adminUsername,
   adminName,
-  mode,
   expiresAt,
   timezone,
   loading,
@@ -18,7 +17,6 @@ export function LogoutConfirmModal({
   adminEmail: string | null;
   adminUsername?: string | null;
   adminName?: string | null;
-  mode: 'demo' | 'live';
   expiresAt: string | null;
   timezone: string;
   loading: boolean;
@@ -102,12 +100,6 @@ export function LogoutConfirmModal({
               <span className="font-mono text-slate-700 dark:text-slate-300">{adminEmail}</span>
             </div>
           )}
-          <div className="mt-1.5 flex items-center justify-between gap-2">
-            <span className="text-slate-500 dark:text-slate-400">Environnement</span>
-            <span className="font-medium text-slate-700 dark:text-slate-300">
-              {mode === 'demo' ? 'Mode démonstration' : 'Mode réel'}
-            </span>
-          </div>
           {expiresAt && (
             <div className="mt-1.5 flex items-center justify-between gap-2">
               <span className="text-slate-500 dark:text-slate-400">Expiration prévue</span>
